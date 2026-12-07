@@ -227,6 +227,7 @@ PITCH_COMPS_EXTRA_FEATURE_COLS = [
     "Ball_pct",
     "CSW",
     "p_Damage_pct",
+    "LA_gte_20",
     "LA_lte_0",
     "HR",
 ]
@@ -353,6 +354,7 @@ RADAR_TEMPLATES: dict[str, dict[str, dict[str, list[tuple[str, str, bool]]]]] = 
                 ("Damage_pct", "Damage/BBE", True),
                 ("Ball_pct", "Ball", True),
                 ("CSW", "CSW", False),
+                ("LA_gte_20", "LA>=20", True),
                 ("LA_lte_0", "LA<=0", False),
                 ("SB", "SB", True),
                 ("takeoff_rate", "Takeoff% Against", True),
@@ -365,6 +367,7 @@ RADAR_TEMPLATES: dict[str, dict[str, dict[str, list[tuple[str, str, bool]]]]] = 
                 ("Damage_pct_reg", "Damage/BBE", True),
                 ("Ball_pct_reg", "Ball", True),
                 ("CSW_reg", "CSW", False),
+                ("LA_gte_20_reg", "LA>=20", True),
                 ("LA_lte_0_reg", "LA<=0", False),
                 ("SB", "SB", True),
                 ("takeoff_rate_reg", "Takeoff% Against", True),

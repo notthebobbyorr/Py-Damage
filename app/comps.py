@@ -18,7 +18,7 @@ PRESETS = {
     "pitch": {
         "Shapes": "velo vbreak hbreak rel_z rel_x ext rpm spin_efficiency",
         "Angles": "velo vaa haa z_angle_release x_angle_release inf_arm_angle spin_efficiency rpm",
-        "Outcomes": "SwStr Ball_pct Zone Z_Contact LA_lte_0 Chase CSW",
+        "Outcomes": "SwStr Ball_pct Zone Z_Contact LA_gte_20 LA_lte_0 Chase CSW",
     },
 }
 

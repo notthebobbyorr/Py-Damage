@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 from app.comps import comparison_columns, prepare_comparison_metrics
 
-from app.aggregates import PITCH_TYPE_SPEC, render_span_tab
+from app.aggregates import PITCH_TYPE_SPEC, render_span_tab, with_pitching_launch_angle_rate
 from app.config import (
     ABS_GRADIENT_COLS_PITCH_TYPES,
     GAME_TYPE_GROUP_NOTE,
@@ -49,7 +49,7 @@ render_table = partial(render_table, workload_kind='pitcher', pitch_outcomes_aft
 _PITCH_PCT_COLS = [
     "pct", "stuff", "grade_v13", "velo", "max_velo", "vaa", "haa",
     "vbreak", "hbreak", "rpm", "spin_efficiency",
-    "SwStr", "Swing_pct", "LA_lte_0", "Ball_pct",
+    "SwStr", "Swing_pct", "LA_gte_20", "LA_lte_0", "Ball_pct",
     "Z_Contact", "Chase", "CSW",
     "p_SwStr_pct", "Damage_pct", "p_Damage_pct", "takeoff_rate",
     "miss_distance",
@@ -57,7 +57,7 @@ _PITCH_PCT_COLS = [
 ]
 _PITCH_PCT_REVERSE = {
     "vaa", "Ball_pct", "Z_Contact", "takeoff_rate",
-    "Damage_pct", "p_Damage_pct",
+    "Damage_pct", "p_Damage_pct", "LA_gte_20",
 }
 
 
@@ -199,6 +199,7 @@ def pitch_shapes_outcomes():
                 "Damage_pct",
                 "p_Damage_pct",
                 "HR",
+                "LA_gte_20",
                 "LA_lte_0",
                 "Z_Contact",
                 "Ball_pct",
@@ -249,6 +250,7 @@ def pitch_shapes_outcomes():
                 "Damage_pct": "Damage/BBE (%)",
                 "p_Damage_pct": "pDamage/BBE (%)",
                 "HR": "HR",
+                "LA_gte_20": "LA>=20%",
                 "LA_lte_0": "LA<=0%",
                 "Z_Contact": "Z-Contact (%)",
                 "Chase": "Chase (%)",
@@ -392,6 +394,7 @@ def pitch_ar():
                 "p_Swing_pct_reg",
                 "Damage_pct_reg",
                 "HR",
+                "LA_gte_20",
                 "LA_lte_0_reg",
                 "Z_Contact_reg",
                 "Ball_pct_reg",
@@ -435,6 +438,7 @@ def pitch_ar():
                 "p_Swing_pct_reg": "pSwing (%)",
                 "Damage_pct_reg": "Damage/BBE (%)",
                 "HR": "HR",
+                "LA_gte_20": "LA>=20% (observed)",
                 "LA_lte_0_reg": "LA<=0%",
                 "Z_Contact_reg": "Z-Contact (%)",
                 "Chase_reg": "Chase (%)",
@@ -593,6 +597,7 @@ def pitch_percentiles():
                 "rpm_pctile",
                 "spin_efficiency_pctile",
                 "SwStr_pctile", "Swing_pct_pctile",
+                "LA_gte_20_pctile",
                 "LA_lte_0_pctile",
                 "Ball_pct_pctile",
                 "Z_Contact_pctile",
@@ -628,6 +633,7 @@ def pitch_percentiles():
                 "spin_efficiency_pctile": "Inferred Spin Efficiency (%)",
                 "CSW_pctile": "CSW (%)",
                 "SwStr_pctile": "SwStr (%)", "Swing_pct_pctile": "Swing (%)",
+                "LA_gte_20_pctile": "LA>=20% Pctile",
                 "LA_lte_0_pctile": "LA<=0%",
                 "Z_Contact_pctile": "Z-Contact (%)",
                 "Chase_pctile": "Chase (%)",
@@ -652,7 +658,7 @@ def pitch_percentiles():
                     "IVB (in.)", "HB (in.)", "RPM", "Inferred Spin Efficiency (%)",
                     "CSW (%)", "SwStr (%)", "Swing (%)", "LA<=0%",
                     "Z-Contact (%)", "Chase (%)", "Ball (%)", "pSwStr (%)",
-                    "Damage/BBE%", "pDamage/BBE%", "Takeoff Against (%)",
+                    "Damage/BBE%", "pDamage/BBE%", "Takeoff Against (%)", "LA>=20% Pctile",
                 ]
             }
             df = render_table(
@@ -1102,6 +1108,7 @@ def pitch_splits():
                     "SwStr",
                     "p_SwStr_pct",
                     "Swing_pct",
+                    "LA_gte_20",
                     "Damage_pct",
                     "p_Damage_pct",
                     "HR",
@@ -1142,6 +1149,7 @@ def pitch_splits():
                     "SwStr": "SwStr (%)",
                     "p_SwStr_pct": "pSwStr (%)",
                     "Swing_pct": "Swing (%)",
+                    "LA_gte_20": "LA>=20%",
                     "Damage_pct": "Damage/BBE (%)",
                     "p_Damage_pct": "pDamage/BBE (%)",
                     "HR": "HR",
@@ -1185,7 +1193,10 @@ def pitch_type_gamelogs_page():
 
     pitch_type_gamelogs = pitch_type_gamelogs.assign(Swing_pct=100*pitch_type_gamelogs.swings/pitch_type_gamelogs.pitches.where(pitch_type_gamelogs.pitches>0))
 
+    pitch_type_gamelogs = with_pitching_launch_angle_rate(pitch_type_gamelogs)
+
     _PT_GL_COLS = [
+        "LA_gte_20",
         'whiff_pct', 'SwStr',
         "game_date", "pitcher_name", "pitcher_mlbid", "pitching_code",
         "pitch_tag", "pitcher_hand", "game_pk", "opp_team",
@@ -1198,6 +1209,7 @@ def pitch_type_gamelogs_page():
         "miss_distance",
     ]
     _RENAME = {
+        "LA_gte_20": "LA>=20%",
         'whiff_pct': 'Whiff (%)', 'SwStr': 'SwStr (%)',
         "miss_distance": "Avg Miss Distance (in.)",
         "game_date": "Date", "pitcher_name": "Name",

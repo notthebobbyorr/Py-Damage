@@ -48,7 +48,7 @@ def order_stat_columns(columns, pitching=False, damage_after_la=False, pitch_out
             move(['Damage/BBE (%)', 'Damage/BBE%', 'pDamage/BBE (%)', 'pDamage/BBE%'],
                  ['LA<=0%', 'LA<=0 (%)', 'LA <= 0', 'LA<=0'])
         if pitch_outcomes_after_csw:
-            move(['LA<=0%', 'LA<=0 (%)', 'LA <= 0', 'LA<=0',
+            move(['LA>=20%', 'LA<=0%', 'LA<=0 (%)', 'LA <= 0', 'LA<=0',
                   'Damage/BBE (%)', 'Damage/BBE%', 'pDamage/BBE (%)', 'pDamage/BBE%'],
                  ['CSW (%)', 'CSW%', 'CSW'])
     else:

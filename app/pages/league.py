@@ -212,6 +212,7 @@ def league_pitching():
                 "Z_Contact",
                 "Chase",
                 "CSW",
+                "LA_gte_20",
                 "LA_lte_0",
                 "miss_distance", "__season",
                 "__level",
@@ -237,6 +238,7 @@ def league_pitching():
                 "BB_rpm": "BR spin",
                 "stuff": "Pitch Grade",
                 "stuff_z": "Pitch Grade Z",
+                "LA_gte_20": "LA>=20%",
                 "LA_lte_0": "LA<=0%",
             }
             df = df.rename(columns=rename_map)
@@ -249,8 +251,9 @@ def league_pitching():
                 df, show_maximum_filters=False,
                 group_cols=["__season", "__level"],
                 stats_df=stats_df,
-                conditional_formatting=False,
-             workload_kind="pitcher")
+                no_format_cols=set(df.columns) - {"LA>=20%"},
+                fixed_scale_cols={"LA>=20%": (0, 50, 100)},
+                workload_kind="pitcher")
             download_button(df, "league_pitching", "league_pitching_download")
 
 
@@ -328,6 +331,7 @@ def league_pitch_level():
             "vbreak",
             "hbreak",
             "SwStr",
+            "LA_gte_20",
             "LA_lte_0",
             "Z_Contact",
             "Zone",
@@ -351,6 +355,7 @@ def league_pitch_level():
             "vbreak": "IVB (in.)",
             "hbreak": "HB (in.)",
             "SwStr": "SwStr (%)",
+            "LA_gte_20": "LA>=20%",
             "LA_lte_0": "LA<=0%",
             "Z_Contact": "Z-Contact (%)",
             "Zone": "Zone (%)",
@@ -368,6 +373,7 @@ def league_pitch_level():
             reverse_cols={"Ball (%)", "Z-Contact (%)", "VAA", "pDamage/BBE (%)", "pDamage+Loc/BBE (%)"},
             group_cols=["__season"],
             stats_df=stats_df,
-            conditional_formatting=False,
-         workload_kind="pitcher")
+            no_format_cols=set(df.columns) - {"LA>=20%"},
+            fixed_scale_cols={"LA>=20%": (0, 50, 100)},
+            workload_kind="pitcher")
         download_button(df, "league_pitch_types", "league_pitch_types_download")

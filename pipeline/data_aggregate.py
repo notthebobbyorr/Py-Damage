@@ -1079,6 +1079,26 @@ def build_pitchers(df: pl.DataFrame, extra_group_cols: list[str] | None = None) 
     return add_swing_rates(pitchers)
 
 
+def elevated_contact_percentile(frame, group_cols, workload, minimum):
+    rate = pl.when(pl.col(workload) >= minimum).then(pl.col("LA_gte_20")).fill_nan(None)
+    return frame.with_columns(
+        (100 * rate.rank(method="average", descending=True).over(group_cols)
+         / rate.count().over(group_cols)).round(0).clip(1, 100)
+        .cast(pl.UInt8).alias("LA_gte_20_pctile")
+    )
+
+
+def elevated_contact_expressions():
+    in_play = pl.col("is_in_play") == True
+    denominator = in_play.sum()
+    numerator = (in_play & (pl.col("launch_angle") >= 20)).sum()
+    return [
+        pl.when(denominator > 0).then(100.0 * numerator / denominator).alias("LA_gte_20"),
+        numerator.alias("LA_gte_20_num"),
+        denominator.alias("LA_gte_20_den"),
+    ]
+
+
 def build_pitch_types(df: pl.DataFrame, extra_group_cols: list[str] | None = None) -> pl.DataFrame:
     if df.is_empty():
         return df
@@ -1096,6 +1116,7 @@ def build_pitch_types(df: pl.DataFrame, extra_group_cols: list[str] | None = Non
         ['name', 'level_id', 'pitcher_mlbid', 'pitcher_hand', 'season', 'game_type_group', 'pitch_tag'] + extra_group_cols
     ).agg(
         [
+            *elevated_contact_expressions(),
             *swing_count_expressions(df),
             *_damage_rate_expressions(),
             *miss_distance_expressions(df),
@@ -1272,6 +1293,7 @@ def build_league_pitch_types(df: pl.DataFrame) -> pl.DataFrame:
         ["season", "level_id", "game_type_group", "pitcher_hand", "pitch_tag"]
     ).agg(
         [
+            *elevated_contact_expressions(),
             *swing_count_expressions(df),
             *miss_distance_expressions(df),
             pl.len().alias("pitches"),
@@ -2784,6 +2806,10 @@ def _build_outputs(
         filter_col="pitches",
         min_threshold=100,
     )
+
+    peer_groups = ["season", "level_id", "game_type_group"]
+    pitcher_pct = elevated_contact_percentile(pitcher_pct, peer_groups, "IP", 40)
+    pitch_types_pct = elevated_contact_percentile(pitch_types_pct, peer_groups + ["pitch_tag"], "pitches", 100)
 
     return {
         f"damage_pos_{min_season}_{max_season}.parquet": hitters,

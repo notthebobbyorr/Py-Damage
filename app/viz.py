@@ -481,6 +481,8 @@ def render_table(
     ]
     df_display = df[display_cols].copy()
     reverse_cols = set(reverse_cols or ())
+    if pitching:
+        reverse_cols.update(c for c in display_cols if c.startswith(("LA>=20%", "LA>=20 (%)")) and not c.endswith("Pctile"))
     if workload_kind == "pitcher" or official_pitching_details:
         reverse_cols.discard("Avg Miss Distance (in.)")
     else:
@@ -582,6 +584,8 @@ def render_table(
 
     if conditional_formatting and len(format_cols) > 0 and total_cells <= max_elements:
         stats_source = stats_df if stats_df is not None else df
+        if pitching and stats_source.empty and "LA>=20%" in df:
+            stats_source = df[["LA>=20%"]]
         similarity_cols = [col for col in format_cols if col.startswith("Similarity")]
         stats_format_cols = [col for col in format_cols if col in stats_source.columns]
         if not stats_format_cols and not similarity_cols:

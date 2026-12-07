@@ -192,5 +192,6 @@ def render_changes(season_df, splits_df, kind, team=False):
     if team:
         result = result.rename(columns={"Name": "Team"}).drop(columns="Player ID")
     result["Level"] = result["Level ID"].map(LEVEL_LABELS)
-    render_table(result, stats_df=pd.DataFrame(), plot_label_count=30 if team else None, hide_cols={"Level", "Level ID"})
+    launch_angle_cols = ["Before", "After", "Change"] if not hitter and metric == "LA_gte_20" else []
+    render_table(result, stats_df=result[launch_angle_cols], reverse_cols=set(launch_angle_cols), plot_label_count=30 if team else None, hide_cols={"Level", "Level ID"})
     download_button(result, prefix, prefix + "_download")

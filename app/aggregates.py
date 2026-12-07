@@ -21,6 +21,13 @@ from app.filters import (
 from app.viz import render_table
 
 
+def with_pitching_launch_angle_rate(games: pd.DataFrame) -> pd.DataFrame:
+    if not {"la_gte_20_bbe", "bbe"}.issubset(games):
+        return games
+    denominator = games["bbe"].where(games["bbe"] > 0)
+    return games.assign(LA_gte_20=100.0 * games["la_gte_20_bbe"] / denominator)
+
+
 # ---------------------------------------------------------------------------
 # Spec
 # ---------------------------------------------------------------------------

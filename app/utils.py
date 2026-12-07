@@ -260,6 +260,7 @@ def _pitch_display_map() -> dict[str, str]:
         "p_Damage_pct": "pDamage/BBE (%)",
         "Damage_pct": "Damage/BBE (%)",
         "p_Swing_pct": "pSwing (%)",
+        "LA_gte_20": "LA>=20%",
         "LA_lte_0": "LA<=0%",
         "HR": "HR",
         "similarity_score": "Similarity (0-100)",

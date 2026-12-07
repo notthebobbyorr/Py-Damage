@@ -7,7 +7,7 @@ import streamlit as st
 from app.comps import comparison_columns, prepare_comparison_metrics
 from app.comparison_metrics import comparison_metric
 
-from app.aggregates import PITCHER_SPEC, render_span_tab
+from app.aggregates import PITCHER_SPEC, render_span_tab, with_pitching_launch_angle_rate
 from app.config import (
     ABS_GRADIENT_COLS_PITCHERS,
     GAME_TYPE_GROUP_NOTE,
@@ -53,7 +53,7 @@ render_table = partial(render_table, workload_kind='pitcher', hide_cols={'HR'}, 
 
 _PITCHER_PCT_COLS = [
     "stuff", "grade_v13", "fastball_velo", "max_velo", "fastball_vaa",
-    "SwStr", "Ball_pct", "Z_Contact", "Chase", "CSW",
+    "SwStr", "Ball_pct", "Z_Contact", "Chase", "CSW", "LA_gte_20",
     "rel_z", "rel_x", "ext",
     "p_SwStr_pct", "Damage_pct", "p_Damage_pct", "takeoff_rate",
     "miss_distance",
@@ -61,7 +61,7 @@ _PITCHER_PCT_COLS = [
 ]
 _PITCHER_PCT_REVERSE = {
     "fastball_vaa", "Ball_pct", "Z_Contact", "takeoff_rate",
-    "Damage_pct", "p_Damage_pct",
+    "Damage_pct", "p_Damage_pct", "LA_gte_20",
 }
 
 
@@ -202,6 +202,7 @@ def pitcher_individual_stats():
                 "Z_Contact",
                 "Chase",
                 "CSW",
+                "LA_gte_20",
                 "LA_lte_0",
                 "rel_z",
                 "rel_x",
@@ -251,6 +252,7 @@ def pitcher_individual_stats():
                 "Z_Contact": "Z-Contact (%)",
                 "Chase": "Chase (%)",
                 "CSW": "CSW (%)",
+                "LA_gte_20": "LA>=20%",
                 "LA_lte_0": "LA<=0%",
                 "rel_z": "Vertical Release (ft.)",
                 "rel_x": "Horizontal Release (ft.)",
@@ -417,6 +419,7 @@ def pitcher_percentiles():
                 "rel_x_pctile",
                 "ext_pctile",
                 "p_SwStr_pct_pctile",
+                "LA_gte_20_pctile",
                 "Damage_pct_pctile",
                 "p_Damage_pct_pctile",
                 "takeoff_rate_pctile",
@@ -447,6 +450,7 @@ def pitcher_percentiles():
                 "ext_pctile": "Extension (ft.)",
                 "grade_v13_pctile": "Execution Grade Pctile",
                 "p_SwStr_pct_pctile": "pSwStr (%)",
+                "LA_gte_20_pctile": "LA>=20% Pctile",
                 "Damage_pct_pctile": "Damage/BBE%",
                 "p_Damage_pct_pctile": "pDamage/BBE%",
                 "takeoff_rate_pctile": "Takeoff Against (%)",
@@ -463,7 +467,7 @@ def pitcher_percentiles():
                     "Avg FA mph", "Max FA mph", "FA VAA",
                     "SwStr (%)", "Ball (%)", "Z-Contact (%)", "Chase (%)", "CSW (%)",
                     "Vertical Release (ft.)", "Horizontal Release (ft.)", "Extension (ft.)",
-                    "pSwStr (%)", "Damage/BBE%", "pDamage/BBE%", "Takeoff Against (%)",
+                    "pSwStr (%)", "Damage/BBE%", "pDamage/BBE%", "Takeoff Against (%)", "LA>=20% Pctile",
                 ]
             }
             df = render_table(
@@ -1097,6 +1101,7 @@ def pitcher_ar():
                 "Z_Contact_reg",
                 "Chase_reg",
                 "CSW_reg",
+                "LA_gte_20_reg",
                 "LA_lte_0_reg",
                 "rel_z_reg",
                 "rel_x_reg",
@@ -1136,6 +1141,7 @@ def pitcher_ar():
                 "Z_Contact_reg": "Z-Contact (%)",
                 "Chase_reg": "Chase (%)",
                 "CSW_reg": "CSW (%)",
+                "LA_gte_20_reg": "LA>=20%",
                 "LA_lte_0_reg": "LA<=0%",
                 "rel_z_reg": "Vertical Release (ft.)",
                 "rel_x_reg": "Horizontal Release (ft.)",
@@ -1298,6 +1304,7 @@ def pitcher_splits():
                     "Z_Contact",
                     "Chase",
                     "CSW",
+                    "LA_gte_20",
                     "LA_lte_0",
                     "Damage_pct",
                     "p_Damage_pct",
@@ -1336,6 +1343,7 @@ def pitcher_splits():
                     "Z_Contact": "Z-Contact (%)",
                     "Chase": "Chase (%)",
                     "CSW": "CSW (%)",
+                    "LA_gte_20": "LA>=20%",
                     "LA_lte_0": "LA<=0%",
                     "Damage_pct": "Damage/BBE (%)",
                     "p_Damage_pct": "pDamage/BBE (%)",
@@ -1372,7 +1380,10 @@ def pitcher_gamelogs_page():
         st.info("Missing pitcher_gamelogs.parquet â€” run the daily pipeline to generate it.")
         return
 
+    pitcher_gamelogs = with_pitching_launch_angle_rate(pitcher_gamelogs)
+
     _PITCHER_GL_COLS = [
+        "LA_gte_20",
         'whiff_pct', 'Swing_pct', 'SwStr',
         "game_date", "pitcher_name", "pitcher_mlbid", "pitching_code",
         "pitcher_hand", "game_pk", "opp_team",
@@ -1385,6 +1396,7 @@ def pitcher_gamelogs_page():
         "miss_distance",
     ]
     _RENAME = {
+        "LA_gte_20": "LA>=20%",
         'whiff_pct': 'Whiff (%)', 'Swing_pct': 'Swing (%)', 'SwStr': 'SwStr (%)',
         "miss_distance": "Avg Miss Distance (in.)",
         "game_date": "Date", "pitcher_name": "Name",

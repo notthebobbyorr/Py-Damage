@@ -5,7 +5,7 @@ from app.filters import split_workload_controls, numeric_filter
 import pandas as pd
 import streamlit as st
 
-from app.aggregates import TEAM_HITTER_SPEC, TEAM_PITCHER_SPEC, render_span_tab
+from app.aggregates import TEAM_HITTER_SPEC, TEAM_PITCHER_SPEC, render_span_tab, with_pitching_launch_angle_rate
 from app.config import (
     GAME_TYPE_GROUP_NOTE,
     HIGHER_IS_WORSE_COLS,
@@ -256,6 +256,7 @@ def _team_pitching_season():
             "Z_Contact",
             "Chase",
             "CSW",
+            "LA_gte_20",
             "LA_lte_0",
             "miss_distance", "__season",
             "__level",
@@ -278,6 +279,7 @@ def _team_pitching_season():
             "Z_Contact": "Z-Contact (%)",
             "Chase": "Chase (%)",
             "CSW": "CSW (%)",
+            "LA_gte_20": "LA>=20%",
             "LA_lte_0": "LA<=0%",
         }
         df = df.rename(columns=rename_map)
@@ -539,6 +541,7 @@ def _team_pitching_splits():
                     "Z_Contact",
                     "Chase",
                     "CSW",
+                    "LA_gte_20",
                     "LA_lte_0",
                     "miss_distance", "__season",
                     "__level",
@@ -559,6 +562,7 @@ def _team_pitching_splits():
                     "Z_Contact": "Z-Contact (%)",
                     "Chase": "Chase (%)",
                     "CSW": "CSW (%)",
+                    "LA_gte_20": "LA>=20%",
                     "LA_lte_0": "LA<=0%",
                 }
                 df = df.rename(columns=rename_map)
@@ -726,7 +730,10 @@ def team_pitching_gamelogs():
         st.info("Missing pitcher_gamelogs.parquet — run the daily pipeline to generate it.")
         return
 
+    team_pitcher_gamelogs = with_pitching_launch_angle_rate(team_pitcher_gamelogs)
+
     _T_P_GL_COLS = [
+        "LA_gte_20",
         'whiff_pct', 'Swing_pct', 'SwStr',
         "game_date", "pitching_code", "game_pk", "opp_team",
         "TBF", "bbe", "pitches", "whiffs", "chases", "stuff", "grade_v13",
@@ -737,6 +744,7 @@ def team_pitching_gamelogs():
         "miss_distance",
     ]
     _RENAME = {
+        "LA_gte_20": "LA>=20%",
         'whiff_pct': 'Whiff (%)', 'Swing_pct': 'Swing (%)', 'SwStr': 'SwStr (%)',
         "miss_distance": "Avg Miss Distance (in.)",
         "game_date": "Date", "pitching_code": "Team",

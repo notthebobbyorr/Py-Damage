@@ -21,13 +21,13 @@ MAIN_METRICS = {
         "stuff grade_v13 fastball_velo_reg max_velo_reg fastball_vaa_reg FA_pct BB_pct OFF_pct "
         "BB_rpm_reg BB_velo OFF_velo SwStr_reg p_SwStr_pct_reg Swing_pct_reg p_Swing_pct_reg "
         "Damage_pct_reg p_Damage_pct_reg Zone_reg Ball_pct_reg Z_Contact_reg Chase_reg CSW_reg "
-        "LA_lte_0_reg rel_z_reg rel_x_reg ext_reg inf_arm_angle takeoff_rate_reg "
+        "LA_gte_20_reg LA_lte_0_reg rel_z_reg rel_x_reg ext_reg inf_arm_angle takeoff_rate_reg "
         "whiff_pct_reg miss_distance"
     ).split(),
     "pitch": (
         "pct stuff grade_v13 velo max_velo vaa haa z_angle_release x_angle_release vbreak hbreak "
         "rpm spin_efficiency SwStr p_SwStr_pct Swing_pct p_Swing_pct Damage_pct p_Damage_pct "
-        "LA_lte_0 Z_Contact Ball_pct Zone Chase CSW rel_z rel_x ext miss_distance whiff_pct"
+        "LA_gte_20 LA_lte_0 Z_Contact Ball_pct Zone Chase CSW rel_z rel_x ext miss_distance whiff_pct"
     ).split(),
 }
 

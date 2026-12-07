@@ -91,6 +91,8 @@ def glossary_pitching():
 
 **CSW (%)**: Called strikes plus whiffs percentage.
 
+**LA>=20%**: Percentage of batted balls allowed with a launch angle of at least 20 degrees. Lower rates earn higher pitching percentiles.
+
 **LA<=0%**: Percentage of batted balls with launch angle of 0 degrees or lower (ground balls).
 
 **Vertical Release (ft.)**: Vertical release point in feet.
