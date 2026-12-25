@@ -14,10 +14,7 @@ from app.season_data import baseball_ip, season_data, snapshot_version
 from app.rolling_metrics import (
     BAT_METRICS, MEASURES, TRACKING, add_rolling_data, full_season_tracking, rolling_options, verified_levels,
 )
-from app.datasets import (
-    damage_df, get_hitter_gamelogs, get_pitcher_gamelogs, get_pitch_type_gamelogs,
-    pitcher_df, pitch_types,
-)
+from app.datasets import damage_df, get_card_gamelogs, pitcher_df, pitch_types
 from app.hitter_pitch_splits import COLUMNS, GROUPS, load_hitter_pitch_splits
 from app.pages.hitters import _HITTER_PCT_COLS, _HITTER_PCT_REVERSE, _hitter_constant_pct
 from app.pages.pitchers import _PITCHER_PCT_COLS, _pitcher_constant_pct
@@ -552,7 +549,7 @@ def _rolling_chart(lines, unit, compare, metrics):
 
 
 def _rolling_data(hitter, id_col, pid, minors):
-    source = get_hitter_gamelogs() if hitter else get_pitcher_gamelogs()
+    source, pitch_source = get_card_gamelogs(hitter, pid)
     games = verified_levels(player_rows(source, id_col, pid))
     if not minors and not games.empty:
         games = games[games.level_id.eq(1)].copy()
@@ -561,7 +558,7 @@ def _rolling_data(hitter, id_col, pid, minors):
     games["game_date"] = pd.to_datetime(games.game_date)
     pitch_games = pd.DataFrame()
     if not hitter:
-        pitch_games = verified_levels(player_rows(get_pitch_type_gamelogs(), id_col, pid))
+        pitch_games = verified_levels(player_rows(pitch_source, id_col, pid))
         if not pitch_games.empty:
             if not minors:
                 pitch_games = pitch_games[pitch_games.level_id.eq(1)].copy()

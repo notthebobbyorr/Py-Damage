@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from app.config import DATA_DIR
-from app.data_loader import load_csv, load_damage_df
+from app.data_loader import _optimize_dataframe_memory, _read_parquet, load_csv, load_damage_df
 from app.swing_rates import add_swing_rates
 from app.utils import (
     _build_hitter_mlb_equivalencies,
@@ -657,50 +657,73 @@ _T_P_SUM = ["TBF", "pitches", "bbe", "damaged_bbe", "HR", "XBH", "hits",
             "strikes", "balls", "out_of_zone", "vs_LHB", "vs_RHB"]
 
 
-@st.cache_resource
-def get_hitter_gamelogs() -> pd.DataFrame:
-    df = load_csv("hitter_gamelogs.parquet")
+def _prepare_gamelog(df, *, hitter=False):
     if not df.empty and "season" in df.columns:
         df = df[pd.to_numeric(df["season"], errors="coerce") >= _GAMELOG_MIN_SEASON].copy()
     df = _cast_gamelog_ints(df)
     df = _normalize_gamelog_dates(df)
-    for _col in ["hitting_code", "opp_team"]:
+    for _col in ["hitting_code" if hitter else "pitching_code", "opp_team"]:
         if _col in df.columns:
             df[_col] = _recode_team(df[_col], "AZ", "ARI")
+    if not hitter and "season" in df.columns:
+        df["season"] = pd.to_numeric(df["season"], errors="coerce").astype("Int64")
     return df
+
+
+def _grade_pitch_types(df):
+    df = _apply_stuff_grade(df, _anchor_stuff_pt, ["season", "pitch_tag"])
+    df = _apply_exec_grade(df, _anchor_exec_pt, ["season", "pitch_tag"])
+    return df
+
+
+@st.cache_resource
+def get_hitter_gamelogs() -> pd.DataFrame:
+    return _prepare_gamelog(load_csv("hitter_gamelogs.parquet"), hitter=True)
 
 
 @st.cache_resource
 def get_pitcher_gamelogs() -> pd.DataFrame:
-    df = load_csv("pitcher_gamelogs.parquet")
-    if not df.empty and "season" in df.columns:
-        df = df[pd.to_numeric(df["season"], errors="coerce") >= _GAMELOG_MIN_SEASON].copy()
-    df = _cast_gamelog_ints(df)
-    df = _normalize_gamelog_dates(df)
-    for _col in ["pitching_code", "opp_team"]:
-        if _col in df.columns:
-            df[_col] = _recode_team(df[_col], "AZ", "ARI")
-    if "season" in df.columns:
-        df["season"] = pd.to_numeric(df["season"], errors="coerce").astype("Int64")
-    df = _merge_pitch_type_grades(df, get_pitch_type_gamelogs())
-    return df
+    df = _prepare_gamelog(load_csv("pitcher_gamelogs.parquet"))
+    return _merge_pitch_type_grades(df, get_pitch_type_gamelogs())
 
 
 @st.cache_resource
 def get_pitch_type_gamelogs() -> pd.DataFrame:
-    df = load_csv("pitch_type_gamelogs.parquet")
-    if not df.empty and "season" in df.columns:
-        df = df[pd.to_numeric(df["season"], errors="coerce") >= _GAMELOG_MIN_SEASON].copy()
-    df = _cast_gamelog_ints(df)
-    df = _normalize_gamelog_dates(df)
-    for _col in ["pitching_code", "opp_team"]:
-        if _col in df.columns:
-            df[_col] = _recode_team(df[_col], "AZ", "ARI")
-    if "season" in df.columns:
-        df["season"] = pd.to_numeric(df["season"], errors="coerce").astype("Int64")
-    df = _apply_stuff_grade(df, _anchor_stuff_pt, ["season", "pitch_tag"])
-    df = _apply_exec_grade(df, _anchor_exec_pt, ["season", "pitch_tag"])
-    return df
+    return _grade_pitch_types(_prepare_gamelog(load_csv("pitch_type_gamelogs.parquet")))
+
+
+def get_card_gamelogs(hitter, pid):
+    games = DATA_DIR / ("hitter_gamelogs.parquet" if hitter else "pitcher_gamelogs.parquet")
+    pitches = DATA_DIR / "pitch_type_gamelogs.parquet"
+    files = [games] if hitter else [games, pitches]
+    version = tuple(p.stat().st_mtime_ns if p.is_file() else None for p in files)
+    return _card_gamelogs(hitter, int(pid), version)
+
+
+@st.cache_resource(max_entries=12, show_spinner=False)
+def _card_gamelogs(hitter, pid, version):
+    """Keep a small cache of individual cards instead of materializing league logs."""
+    import pyarrow.dataset as ds
+
+    def read(kind, condition):
+        path = DATA_DIR / f"{kind}_gamelogs.parquet"
+        if not path.is_file():
+            return pd.DataFrame()
+        df = _read_parquet(path, where=condition & (ds.field("season") >= _GAMELOG_MIN_SEASON))
+        return _prepare_gamelog(_optimize_dataframe_memory(add_swing_rates(df)), hitter=kind == "hitter")
+
+    if hitter:
+        return read("hitter", ds.field("batter_mlbid") == pid), pd.DataFrame()
+    games = read("pitcher", ds.field("pitcher_mlbid") == pid)
+    if games.empty:
+        return games, pd.DataFrame()
+    # The existing grade calculation groups by team and game. Keep those inputs
+    # until grades are merged, then discard other pitchers before caching.
+    pitches = _grade_pitch_types(read("pitch_type", ds.field("game_pk").isin(games.game_pk.unique())))
+    if pitches.empty:
+        return games, pitches
+    games = _merge_pitch_type_grades(games, pitches)
+    return games, pitches.loc[pitches.pitcher_mlbid.eq(pid)].copy()
 
 
 def _merge_team_miss_distance(result, games, keys):

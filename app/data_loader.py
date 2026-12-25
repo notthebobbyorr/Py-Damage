@@ -33,12 +33,21 @@ def _load_csv_cached(path_str: str, mtime: float, version=None) -> pd.DataFrame:
     return _optimize_dataframe_memory(add_swing_rates(df))
 
 
-def _read_parquet(path: Path) -> pd.DataFrame:
+def _read_parquet(path: Path, *, where=None) -> pd.DataFrame:
     """Accept Polars dictionary encodings as well as pandas-written parquet."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    table = pq.read_table(path)
+    if where is None:
+        table = pq.read_table(path)
+    else:
+        import pyarrow.dataset as ds
+
+        # Game logs interleave players. Bound decoding even when every row group matches.
+        table = ds.dataset(path, format="parquet").to_table(
+            filter=where, batch_size=8192, use_threads=False, batch_readahead=1,
+            fragment_readahead=1, fragment_scan_options=ds.ParquetFragmentScanOptions(pre_buffer=False),
+        )
     for index, field in enumerate(table.schema):
         if pa.types.is_dictionary(field.type) and pa.types.is_unsigned_integer(field.type.index_type):
             signed = pa.dictionary(pa.int64(), field.type.value_type, ordered=field.type.ordered)
