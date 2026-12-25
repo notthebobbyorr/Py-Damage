@@ -77,7 +77,7 @@ columns=[comparison_metric(role,c,equivalent) for c in MAIN_METRICS[role]]
 frame=pd.DataFrame({{c:[1.,2.] for c in columns+['bbe','HR','PA','SBO','pitches','whiff_pct']}})
 selected,labels=comparison_columns(role,frame,{{}},[],'metrics',equivalent,available=['bbe','HR','PA','SBO','pitches'])
 st.session_state['selected']=selected
-st.session_state['expected_options']=[labels.get(c,c) for c in columns]
+st.session_state['expected_options']=['Zone (%)' if c == 'Zone' else labels.get(c,c) for c in columns]
 '''
                 app = AppTest.from_string(script).run()
                 self.assertFalse(app.exception)
@@ -105,6 +105,33 @@ st.session_state['expected_options']=[labels.get(c,c) for c in columns]
         self.assertAlmostEqual(result['whiff_pct_reg'][0],100*(10+40*.25)/140)
         self.assertIsNone(result['whiff_pct_reg'][1])
         self.assertEqual(result['whiff_pct_raw'][1],10.)
+
+    def test_pitcher_swing_regression_uses_counts_before_workload_backfill(self):
+        frame = pl.DataFrame(dict(pitcher_mlbid=[1,2,3,4,5], season=[2026]*5,
+            level_id=[1,1,1,2,1], game_type_group=['Regular Season']*5,
+            rate_whiffs=[10.]*5, rate_swings=[100.,100.,0.,100.,0.],
+            rate_pitches=[200.,200.,200.,200.,0.],
+            Swing_pct_num=[80.,None,None,None,None],
+            Swing_pct_den=[200.,None,None,None,None],
+            Zone_num=[90.]*5, Zone_den=[200.]*5))
+        constants = pl.DataFrame(dict(dataset=['pitchers'], stat=['Swing_pct'],
+            season=[2026], level_id=[1], mu=[.4], K=[100.]))
+        keys = ['pitcher_mlbid','season','level_id','game_type_group']
+        for missing_columns in [False, True]:
+            with self.subTest(missing_columns=missing_columns):
+                source = frame.drop('Swing_pct_num','Swing_pct_den') if missing_columns else frame
+                counts = comparison_rate_counts(source, 'pitchers')
+                result = apply_rate_from_agg(counts, constants, 'pitchers',
+                    'Swing_pct', keys, require_prior=True).sort('pitcher_mlbid')
+                self.assertEqual(result['pitcher_mlbid'].to_list(), [1,2,3,4])
+                # Existing counts win; new season rows use retained pitch counts.
+                numerator = 100. if missing_columns else 80.
+                self.assertAlmostEqual(result['Swing_pct_reg'][0], 100*(numerator+40)/300)
+                self.assertAlmostEqual(result['Swing_pct_reg'][1], 100*140/300)
+                self.assertAlmostEqual(result['Swing_pct_reg'][2], 100*40/300)
+                self.assertEqual(result['Swing_pct_n'].to_list(), [200.]*4)
+                self.assertIsNone(result['Swing_pct_reg'][3])
+                self.assertEqual(result['Swing_pct_raw'][3], 50.)
 
     def test_new_and_existing_whiff_measures_share_seasonal_blending(self):
         prior=pl.DataFrame(dict(dataset=['hitters']*2,

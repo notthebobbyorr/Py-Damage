@@ -6,7 +6,11 @@ import streamlit as st
 from app.filters import download_button, filter_by_game_type_group, game_type_group_options, player_id_options
 from app.utils import _hitter_display_map, _pitcher_display_map
 from app.viz import render_table
+from app.player_card_layout import plot_display_label
 from app.config import LEVEL_LABELS
+from app.combined_split_config import PERIOD_LABEL, PERIODS
+from app.combined_splits import split_rows
+from app.season_data import baseball_ip
 
 
 def compare_periods(before, after, id_col, name_col, metric, workload, minimum, keep_missing=False):
@@ -73,6 +77,12 @@ def player_profile(before, after, player_id, id_col, name_col, metrics, workload
     counts = {workload: workload, "pitches": "Pitches", "bbe": "BBE", "HR": "HR", "GS": "GS", "IP": "IP", "SBO": "SBO", "SB": "SB"}
     for col, label in counts.items():
         if col in before.columns or col in after.columns:
+            if col == "IP":
+                outs = [(frame.IP * 3).round().sum(min_count=1) if col in frame else float("nan")
+                        for frame in (before, after)]
+                rows.append({"Metric": label, "Before": baseball_ip(outs[0]), "After": baseball_ip(outs[1]),
+                             "Change": baseball_ip(outs[1] - outs[0])})
+                continue
             values = [pd.to_numeric(frame[col], errors="coerce").sum(min_count=1) if col in frame else float("nan") for frame in [before, after]]
             values = [float(value) if pd.notna(value) else float("nan") for value in values]
             rows.append({"Metric": label, "Before": values[0], "After": values[1], "Change": values[1] - values[0]})
@@ -111,7 +121,8 @@ def render_player_profile(source, before, after, id_col, name_col, metrics, work
     if profile.empty:
         st.info(f"This {entity} needs data and the minimum sample in both periods. Lower the minimum or choose other periods.")
         return
-    render_table(profile, stats_df=pd.DataFrame(), plot_label_count=30 if team else None, hide_cols={"Level", "Level ID"})
+    display = profile.assign(Metric=profile["Metric"].map(plot_display_label))
+    render_table(display, stats_df=pd.DataFrame(), plot_label_count=30 if team else None, hide_cols={"Level", "Level ID"})
     download = profile.assign(Player=names.get(player, "Unknown"), **{"Player ID": player, "Before period": before, "After period": after})
     if team:
         download = download.rename(columns={"Player": "Team"}).drop(columns="Player ID")
@@ -122,17 +133,22 @@ def render_changes(season_df, splits_df, kind, team=False):
     st.title(f"{'Team Hitting' if kind == 'Hitter' else 'Team Pitching'} Changes" if team else f"{kind} Changes")
     hitter = kind == "Hitter"
     id_col, name_col, workload = ("batter_mlbid", "hitter_name", "PA") if hitter else ("pitcher_mlbid", "name", "TBF")
-    if team:
-        team_col = "hitting_code" if hitter else "pitching_code"
-        season_df = season_df.assign(__team_code=season_df[team_col], __team_name=season_df[team_col])
-        splits_df = splits_df.assign(__team_code=splits_df[team_col], __team_name=splits_df[team_col])
-        id_col, name_col = "__team_code", "__team_name"
     prefix = f"{'team_' if team else ''}{kind.lower()}_changes"
-    mode = st.selectbox("Comparison", ["Year over year", "Month over month", "1st Half vs 2nd Half"], key=prefix + "_mode")
-    source = season_df.copy() if mode == "Year over year" else splits_df[splits_df["split_type"] == ("Monthly" if mode == "Month over month" else "1st Half/2nd Half")].copy()
+    pairs = {"1st Half vs 2nd Half": ("1st Half", "2nd Half"), " vs ".join(PERIODS): PERIODS}
+    mode = st.selectbox("Comparison", ["Year over year", "Month over month", *pairs], key=prefix + "_mode")
+    pair = pairs.get(mode)
+    if mode == "Year over year":
+        source = season_df.copy()
+    else:
+        split_type = PERIOD_LABEL if pair == PERIODS else "/".join(pair) if pair else "Monthly"
+        source = split_rows(splits_df, split_type, ("team_" if team else "") + kind.lower())
     if source.empty:
         st.info("No data available for this comparison.")
         return
+    if team:
+        team_col = "hitting_code" if hitter else "pitching_code"
+        source = source.assign(__team_code=source[team_col], __team_name=source[team_col])
+        id_col, name_col = "__team_code", "__team_name"
     level_map = {"MLB": 1, "Triple-A": 11, "Low-A": 14, "Low Minors": 16}
     level = st.selectbox("Level", list(level_map) + ["All"], key=prefix + "_level")
     game_type = st.selectbox("Game Type", game_type_group_options(source), key=prefix + "_gt")
@@ -143,25 +159,26 @@ def render_changes(season_df, splits_df, kind, team=False):
     if mode != "Year over year":
         source["period"] += " / " + source["split"].astype(str)
     months = ["February", "March/April", "May", "June", "July", "August", "September/October"]
+    order = pair or months
     def period_order(period):
         parts = period.split(" / ")
-        return (int(parts[0]), (months.index(parts[1]) if parts[1] in months else 0 if parts[1] == "1st Half" else 1) if len(parts) > 1 else 0)
+        return int(parts[0]), order.index(parts[1]) if len(parts) > 1 and parts[1] in order else 0
     periods = sorted(source["period"].unique(), key=period_order)
     if len(periods) < 2:
         st.info("At least two periods are required.")
         return
     before_options = periods[:-1]
-    if mode == "1st Half vs 2nd Half":
-        before_options = [p for p in periods if p.endswith("1st Half") and p.replace("1st Half", "2nd Half") in periods]
+    if pair:
+        before_options = [p for p in periods if p.endswith(pair[0]) and p.replace(*pair) in periods]
     if not before_options:
         st.info("No complete comparison pairs available.")
         return
     before = st.selectbox("Before period", before_options, index=len(before_options)-1, key=prefix + "_before")
     later = [p for p in periods if period_order(p) > period_order(before)]
-    if mode == "1st Half vs 2nd Half":
-        later = [p for p in later if p == before.split(" / ")[0] + " / 2nd Half" and before.endswith("1st Half")]
+    if pair:
+        later = [p for p in later if p == before.replace(*pair)]
     if not later:
-        st.info("Choose a first half with an available second half in the same season.")
+        st.info("Choose a period with a matching later period.")
         return
     after = st.selectbox("After period", later, index=len(later)-1, key=prefix + "_after")
     mapping = _hitter_display_map() if hitter else _pitcher_display_map()
@@ -177,7 +194,7 @@ def render_changes(season_df, splits_df, kind, team=False):
         profile_metrics.update({col: label for col, label in extras.items() if col in source.columns})
         render_player_profile(source, before, after, id_col, name_col, profile_metrics, workload, minimum, prefix, team=team)
         return
-    metric = st.selectbox("Metric", list(metrics), format_func=metrics.get, key=prefix + "_metric")
+    metric = st.selectbox("Metric", list(metrics), format_func=lambda c: plot_display_label(metrics[c]), key=prefix + "_metric")
     order = st.selectbox("Sort by", ["Largest absolute change", "Largest increase", "Largest decrease"], key=prefix + "_sort")
     try:
         result = compare_periods(source[source["period"] == before], source[source["period"] == after], id_col, name_col, metric, workload, minimum)
@@ -185,7 +202,7 @@ def render_changes(season_df, splits_df, kind, team=False):
         st.error(str(exc))
         return
     result = result.sort_values("Change", ascending=order == "Largest decrease", key=lambda s: s.abs() if order == "Largest absolute change" else s)
-    st.caption(f"{metrics[metric]}: {after} minus {before}. Percentage metrics use percentage-point differences. Incomplete periods use available data; increases do not always indicate improvement. Entities with missing values or source rows that cannot be combined reliably are excluded.")
+    st.caption(f"{plot_display_label(metrics[metric])} shows {after} minus {before}. Percentage metrics use percentage-point differences. Incomplete periods use available data. Increases do not always indicate improvement. Entities with missing values or source rows that cannot be combined reliably are excluded.")
     if result.empty:
         st.info("No matching entries qualify in both periods.")
         return

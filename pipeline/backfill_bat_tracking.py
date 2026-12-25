@@ -11,8 +11,9 @@ import polars as pl
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline.scrape_bat_tracking import FIELDS, KEYS
+from pipeline.tracking_metrics import competitive_tracking
 from pipeline.data_aggregate import (
-    _add_game_type_group, _normalize_team_codes, _split_vs_lr, _split_home_away,
+    _add_game_type_group, _normalize_player_names, _normalize_team_codes, _split_vs_lr, _split_home_away,
     _split_month, _split_half, _with_split, bat_tracking_expressions,
 )
 from pipeline.build_combined_splits import add_dimensions
@@ -118,11 +119,15 @@ def table_scope(path):
 def tracking_for(pitch, scope, path):
     team = scope.startswith('team') or (scope == 'combined' and path.parts[-3] == 'team_hitter')
     identity = ['hitting_code'] if team else [] if scope.startswith('league') else ['batter_mlbid']
+    if scope in {'hitter', 'hitter_splits'} and 'hitter_name' in pitch.columns:
+        identity.append('hitter_name')
     if team:
         pitch = _normalize_team_codes(pitch, 'hitting_code')
     keys = identity + BASE_KEYS
     if scope == 'combined' or scope.endswith('_group'):
-        pitch = apply_game_classifications(pitch.lazy(), pl.read_parquet(CACHE)).filter(pl.col('game_type') == 'R').collect()
+        pitch = apply_game_classifications(pitch.lazy(), pl.read_parquet(CACHE).unique()).collect()
+        if path.parent.name != 'split_period':
+            pitch = pitch.filter(pl.col('game_type') == 'R')
         pitch = add_dimensions(pitch, True)
         if team:
             pitch = pitch.with_columns(pl.col('hitting_code').replace('OAK', 'ATH'))
@@ -154,11 +159,13 @@ def refresh_tables(inputs, backup_root):
     scans = [pl.scan_parquet(p) for p in inputs]
     columns = SOURCE_KEYS + FIELDS + ['season', 'level_id', 'game_type', 'game_date',
         'hitting_code', 'home_team', 'away_team', 'half_inning', 'home_mlbid', 'away_mlbid',
-        'throws', 'pi_pitch_group', 'pi_pitch_type']
+        'throws', 'pi_pitch_group', 'pi_pitch_type', 'swing', 'description', 'pitch_outcome', 'exit_velo', 'bbe',
+        'hitter_name']
     changed = set()
     for scan in scans:
         for year in sorted(scan.select('season').unique().collect()['season'].to_list()):
-            pitch = _add_game_type_group(scan.filter(pl.col('season') == year).select(columns).collect())
+            pitch = competitive_tracking(_add_game_type_group(scan.filter(pl.col('season') == year).select(columns).collect()))
+            pitch = _normalize_player_names(pitch)
             cache = {}
             for path in paths:
                 # Partition filenames let us avoid loading unrelated years.

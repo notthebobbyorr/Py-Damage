@@ -6,6 +6,39 @@ import streamlit as st
 
 FEATURE_TIMELINE: list[dict[str, str]] = [
     {
+        "date": "2026-12-23",
+        "title": "Player cards, season splits, radar charts and Savant bat tracking",
+        "page": "Sidebar → Player search · Compare · Percentiles",
+        "description": (
+            "Search for a hitter or pitcher in the sidebar to open their **player card**.\n\n"
+            "- **Compare seasons.** Switch between **Skills**, **MLB official**, **Savant** and "
+            "**Pitch Type Splits**. Include available MiLB seasons, review MLB career totals and "
+            "season averages, or compare percentile ranks across up to four seasons in **Season grid**. "
+            "**Paired dots** compares the selected year with the previous year.\n\n"
+            "- **Radar chart percentiles.** Raw radar comparisons now use the same qualifying group "
+            "as **Constant** percentiles. Hitters need at least 150 PA and pitchers need at least "
+            "150 TBF in the same season and at the same level.\n\n"
+            "- **Compare parts of a season.** You can now select **1st 4 months** and **Last 2 months** "
+            "wherever the app offers splits, including the **Period** menu in each player card plot. "
+            "The first period covers games through July 31, including March games. The second starts "
+            "August 1 and includes October games. Use **Changes** to compare the two periods.\n\n"
+            "- **Explore two plots side by side.** Choose **Zone**, **Batted balls** or **Rolling** "
+            "independently in each panel. Combine seasons, counts, pitch types and event filters.\n\n"
+            "- **Read the maps.** Select **Barrels** and filter to **All BBE**. Suppose a hitter had "
+            "60 barrels. In one area of the strike zone, "
+            "he barreled 6 of 20 batted balls. **(%) of All Events** tells you what share of his barrels "
+            "came from that area (6 of 60, or **10%**). **(%) of Nearby Plays** tells you how often he "
+            "barreled the ball there (6 of 20, or **30%**). Both estimates use your filters. "
+            "Color points by pitch type to see a breakdown in the table below.\n\n"
+            "- **Track trends.** In Rolling, compare multiple stats, seasons or pitch types over a "
+            "window of games or days. Choose **Usage (%)** to see how a pitch mix changes over time.\n\n"
+            "**Bat tracking now follows Baseball Savant’s competitive swing criteria** across cards, "
+            "splits and leaderboards. Full MLB seasons use published Savant values where available. "
+            "We identify competitive swings for each hitter, season and level before applying filters, "
+            "so a split’s average swing speed can differ from the full-season figure."
+        ),
+    },
+    {
         "date": "2026-11-09",
         "title": "Modeled Metrics in Pitching Splits",
         "page": "Pitchers / Individual Pitches → Splits",
@@ -27,7 +60,7 @@ FEATURE_TIMELINE: list[dict[str, str]] = [
             "- Created **Combined Splits** tabs in the Splits area for Hitters, Pitchers, and Individual Pitches, and on the Team Hitting and Team Pitching pages. These let you create new combinations of splits, such as pitch usage by month and batter handedness.\n\n"
             "- Added **upper limits** to the filter panel options. For example, limit tables to pitchers who made fewer than five starts to examine mostly relievers. Available filtering options are pitches, PA/TBF, IP, GS, and BBE.\n\n"
             "- Expanded the **plot feature** to include line plots and categorical (discrete/factor), continuous, and chronological data types. Also added customizable plot labels.\n\n"
-            "- Added **Miss Distance** and **Whiff% (Total Whiffs / Total Swings)** to all tables.\n\n"
+            "- Added **Avg Miss Distance (in.)** and **Whiff (%)** (total whiffs divided by total swings) to all tables.\n\n"
             "- Added **bat-tracking percentiles** to the Hitter Percentiles page."
         ),
     },
@@ -95,7 +128,7 @@ FEATURE_TIMELINE: list[dict[str, str]] = [
         "page": "Teams → Splits / Hitters → Individual Stats / Individual Pitches → Shapes and Outcomes / Individual Pitches → Pitch Level Comps",
         "description": (
             " - Added team-level splits (vs. L/R, Home/Away, 1st/2nd Half, Monthly) on the Team Hitting and Team Pitching pages. \n\n"
-          " - Added swing metrics (VBA, or swing tilt, Avg Swing Speed, Avg Swing Length, Fast Swing (75+ mph) %, Intercept X (in. from batter's body horizontally), Intercept Y (in. from batter's body towards the pitcher) to the Hitter stats page. \n\n"
+          " - Added Swing Path Tilt (°), Bat Speed (mph), Swing Length (ft), Fast Swing (%), Intercept X (in.) and Intercept Y (in.) to the Hitter stats page.\n\n"
           " - Added Inferred Arm Angle to the Pitcher stats page. \n\n"
           " - Added Vertical and Horizontal Release Angles to the Individual Pitches shapes and outcomes page. \n\n"
           " - Added Pitch Level Comps for finding similar pitch-seasons by velo, shapes, release traits, or results. Every column from the Shapes and Outcomes page is available to form the comparison, and pitches are compared within broad pitch group buckets (fastballs to other fastballs, breaking balls to other breaking balls, etc.)."
@@ -140,7 +173,7 @@ stabilized for smaller samples to make players comparable across different seaso
 
 The Comps pages allow you to see similar player-seasons based on the same stats you'll find on the Stats and AR pages. The criteria used to make the comparison is customizable via the Similarity Score Columns area, where each metric available in the dataset can be included or excluded from the similarity calculation. The Similarity Score is displayed as a percentile compared to all other player-seasons in the dataset.
 
-The Splits pages contain breakdowns by platoon matchup (vL/vR), home/away, 1st half/2nd half, and by month.
+The Splits pages contain breakdowns by platoon matchup (vL/vR), home/away, halves, months, and games through July vs. August onward.
 
 There are glossaries containing explanations for each statistic you may not recognize.
 

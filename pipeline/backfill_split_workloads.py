@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from pipeline.data_aggregate import _tag_pitch, _add_game_type_group, _split_vs_lr, _split_home_away, _split_month, _split_half, _with_split, _normalize_team_codes, add_percentiles
 from pipeline.pitch_split_games import verified_games, apply_game_classifications
+from pipeline.split_paths import split_target
 
 OUT = ROOT / "data/output"
 
@@ -113,8 +114,9 @@ def main():
         keys=[identity,"season","level_id","game_type_group"]+(["pitch_tag"] if kind in {"pitch","pitch_splits"} else [])+(["split_type","split"] if kind.endswith("_splits") else [])
         paths=set()
         for pattern in patterns:
-            paths.update(OUT.glob(pattern+".parquet"))
-            paths.update((OUT/"_season_chunks").glob(pattern+".season_*.parquet"))
+            paths.update(split_target(p) for p in OUT.glob(pattern+".parquet"))
+            paths.update(p for p in (OUT/"_season_chunks").glob(pattern+".season_*.parquet")
+                         if not args.seasons or int(p.stem.rsplit("_", 1)[1]) in args.seasons)
         for path in sorted(paths):
             frame=pl.read_parquet(path)
             if not set(keys).issubset(frame.columns):

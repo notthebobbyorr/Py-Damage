@@ -12,7 +12,9 @@ def comparison_rate_counts(df, dataset):
     config = yaml.safe_load((Path(__file__).resolve().parents[1] / "config/comparison_rates.yml").read_text())
     aliases = {"rate_whiffs": ["whiff_rate_num", "SwStr_num"],
                "rate_swings": ["whiff_rate_den", "Swing_pct_num"],
-               "rate_pitches": ["Swing_pct_den", "SwStr_den", "pitches"]}
+               "rate_pitches": ["Swing_pct_den", "SwStr_den", "pitches"],
+               "Swing_pct_num": ["rate_swings", "whiff_rate_den"],
+               "Swing_pct_den": ["rate_pitches", "SwStr_den", "pitches"]}
     expressions = []
     for stat, columns in config["stats"].get(dataset, {}).items():
         for suffix, column in zip(["num", "den"], columns):

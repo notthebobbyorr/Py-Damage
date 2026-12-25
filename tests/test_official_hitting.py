@@ -79,11 +79,15 @@ class OfficialHittingTests(unittest.TestCase):
     def test_row_identity_survives_order_and_does_not_match_minor_leagues(self, load, component):
         load.return_value = normalize_totals(self.source()).set_index(["player_id", "season", "level_id"])
         full = pd.DataFrame({"Player ID": [592450, 592450, 999], "Season": [2026]*3, "__level": [11, 1, 1]})
-        display = pd.DataFrame({"Name": ["Minor", "<script>bad</script>", "Missing"], "Value": [1.2]*3})
+        display = pd.DataFrame({"Name": ["Minor", "<script>bad</script>", "Missing"], "Value": [1.2]*3,
+                                "Fast swing %": [12.0]*3, "LA<=0%": [22.0]*3})
         render_official_table(display.style.format({"Value": "{:.1f}"}), full, "test")
         data = component.call_args.kwargs["data"]
         self.assertIsNone(data["details"][0])
         self.assertEqual(data["details"][1][5], ".241/.360/.511")
         self.assertIsNone(data["details"][2])
         self.assertNotIn("<script>", data["html"])
+        self.assertIn(">Fast Swing (%)<", data["html"])
+        self.assertIn(">LA&lt;=0 (%)<", data["html"])
+        self.assertIn("K (%)", data["columns"])
         self.assertIn(">1.2<", data["html"])

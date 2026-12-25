@@ -20,6 +20,11 @@ import pandas as pd
 import polars as pl
 import psycopg2
 
+if __package__:
+    from pipeline.game_recovery import correct_scoring
+else:
+    from game_recovery import correct_scoring
+
 try:
     from dotenv import load_dotenv
 except ImportError:  # optional dependency
@@ -316,6 +321,7 @@ def read_pitch_data(
     game_types: list[str] | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
+    game_pks: Iterable[int] | None = None,
 ) -> pl.DataFrame:
     exclude_level_ids = exclude_level_ids or []
     if exclude_level_ids:
@@ -330,6 +336,11 @@ def read_pitch_data(
         date_filter += f"\n            AND a.game_date >= '{start_date}'"
     if end_date:
         date_filter += f"\n            AND a.game_date <= '{end_date}'"
+    if game_pks is not None:
+        games = ",".join(str(int(pk)) for pk in game_pks)
+        if not games:
+            raise ValueError("No games selected for pitch retry")
+        date_filter += f"\n            AND a.game_pk IN ({games})"
     query = f"""
         SELECT
             a.season,
@@ -412,6 +423,7 @@ def read_pitch_data(
             sc.description,
             sc.des,
             sc.bb_type,
+            NULLIF(to_jsonb(sc)->>'launch_speed_angle', '')::double precision AS launch_speed_angle,
             sc.arm_angle,
             sc.attack_angle,
             sc.attack_direction,
@@ -540,6 +552,7 @@ def _tag_pitch(df: pl.DataFrame) -> pl.DataFrame:
 def add_features(df: pl.DataFrame) -> pl.DataFrame:
     if df.is_empty():
         return df
+    df = correct_scoring(df)
     df = df.with_columns(
         [
             (pl.col("hc_x") - 125.42).alias("hc_x_adj"),
@@ -990,11 +1003,11 @@ def main(
     game_types: list[str] | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
+    allow_empty: bool = False,
 ) -> None:
     """Pull pitch data, apply models, and save to parquet for aggregation."""
     timings: dict[str, float] = {}
     cfg = _time_step("load_db_config", timings, profile, load_db_config)
-    models = _time_step("load_models", timings, profile, load_models)
     if not level_ids:
         level_ids = _time_step(
             "fetch_level_ids",
@@ -1008,6 +1021,9 @@ def main(
             start_date,
             end_date,
         )
+    if not level_ids and allow_empty:
+        print("No games in this date range.")
+        return
     if exclude_level_ids:
         level_ids = [lid for lid in level_ids if int(lid) not in set(exclude_level_ids)]
     if not level_ids:
@@ -1027,6 +1043,10 @@ def main(
         start_date,
         end_date,
     )
+    if pitch.is_empty() and allow_empty:
+        print("No pitch rows in this date range.")
+        return
+    models = _time_step("load_models", timings, profile, load_models)
     pitch = _time_step("add_baseout", timings, profile, add_baseout, cfg, pitch)
     pitch = _time_step("add_features", timings, profile, add_features, pitch)
     pitch = _time_step("apply_models", timings, profile, apply_models, pitch, models)
@@ -1052,6 +1072,8 @@ def main(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Pull pitch data and apply models")
+    parser.add_argument("--allow-empty", action="store_true",
+                        help="Return successfully without creating output for an empty date range.")
     parser.add_argument("--min-season", type=int, default=2025)
     parser.add_argument("--max-season", type=int, default=2025)
     parser.add_argument(
@@ -1131,4 +1153,5 @@ if __name__ == "__main__":
         game_types=args.game_types,
         start_date=args.start_date,
         end_date=args.end_date,
+        allow_empty=args.allow_empty,
     )

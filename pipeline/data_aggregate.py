@@ -18,10 +18,12 @@ import numpy as np
 import pandas as pd
 import polars as pl
 if __package__ in {None, ""}:
-    from tracking_metrics import miss_distance_expressions
+    from season_calendar import all_star_dates
+    from tracking_metrics import competitive_tracking, miss_distance_expressions
     from swing_rates import swing_count_expressions, add_swing_rates
 else:
-    from pipeline.tracking_metrics import miss_distance_expressions
+    from pipeline.season_calendar import all_star_dates
+    from pipeline.tracking_metrics import competitive_tracking, miss_distance_expressions
     from pipeline.swing_rates import swing_count_expressions, add_swing_rates
 try:
     import psutil
@@ -38,20 +40,7 @@ STUFF_SCALE_STD = 10.0
 POSITION_COUNT_COLS = ["UT", "C", "X1B", "X2B", "X3B", "SS", "OF", "P", "NA"]
 POSITION_BINARY_MIN_COUNT = 20
 
-ALL_STAR_DATES = {
-    2026: "2026-07-14",
-    2025: "2025-07-15",
-    2024: "2024-07-16",
-    2023: "2023-07-11",
-    2022: "2022-07-19",
-    2021: "2021-07-13",
-    2020: None,
-    2019: "2019-07-09",
-    2018: "2018-07-17",
-    2017: "2017-07-11",
-    2016: "2016-07-12",
-    2015: "2015-07-14",
-}
+ALL_STAR_DATES = all_star_dates()
 
 
 GAME_TYPE_GROUP_MAP = {
@@ -552,6 +541,24 @@ def build_team_pitching_splits(
     return pl.concat(frames, how="diagonal")
 
 
+def launch_angle_expressions(*, include_counts: bool) -> list[pl.Expr]:
+    """Use all BBE as opportunities. Only the outer buckets include 0° and 20°."""
+    in_play = pl.col("is_in_play") == True
+    angle = pl.col("launch_angle")
+    denominator = in_play.sum()
+    expressions = []
+    for name, condition in (
+        ("LA_lte_0", angle <= 0),
+        ("LD_pct", angle.is_between(0, 20, closed="none")),
+        ("LA_gte_20", angle >= 20),
+    ):
+        numerator = (in_play & condition).sum()
+        expressions.append((100 * numerator / denominator).alias(name))
+        if include_counts:
+            expressions.extend([numerator.alias(name + "_num"), denominator.alias(name + "_den")])
+    return expressions
+
+
 def build_hitters(df: pl.DataFrame, group_keys: list[str] | None = None) -> pl.DataFrame:
     if df.is_empty():
         return df
@@ -707,45 +714,7 @@ def build_hitters(df: pl.DataFrame, group_keys: list[str] | None = None) -> pl.D
                         - (pl.col("whiff").sum() / (pl.col("swing") == 1).sum())
                     )
                 ).alias("contact_vs_avg"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") < 0) & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LA_lte_0"),
-                ((pl.col("launch_angle") < 0) & (pl.col("is_in_play") == True))
-                .sum()
-                .alias("LA_lte_0_num"),
-                (pl.col("is_in_play") == True).sum().alias("LA_lte_0_den"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") >= 0)
-                        & (pl.col("launch_angle") <= 20)
-                        & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LD_pct"),
-                (
-                    (pl.col("launch_angle") >= 0)
-                    & (pl.col("launch_angle") <= 20)
-                    & (pl.col("is_in_play") == True)
-                )
-                .sum()
-                .alias("LD_pct_num"),
-                (pl.col("is_in_play") == True).sum().alias("LD_pct_den"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") >= 20) & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LA_gte_20"),
-                ((pl.col("launch_angle") >= 20) & (pl.col("is_in_play") == True))
-                .sum()
-                .alias("LA_gte_20_num"),
-                (pl.col("is_in_play") == True).sum().alias("LA_gte_20_den"),
+                *launch_angle_expressions(include_counts=True),
                 pl.mean("bat_speed").alias("bat_speed"),
                 pl.col("bat_speed").is_not_null().sum().alias("bat_speed_n"),
                 pl.when(pl.col("bat_speed").is_not_null().sum() > 0)
@@ -996,43 +965,7 @@ def build_pitchers(df: pl.DataFrame, extra_group_cols: list[str] | None = None) 
             )
             .sum()
             .alias("FA_spin_eff_n"),
-            (
-                100
-                * ((pl.col("launch_angle") <= 0) & (pl.col("is_in_play") == True)).sum()
-                / (pl.col("is_in_play") == True).sum()
-            ).alias("LA_lte_0"),
-            ((pl.col("launch_angle") <= 0) & (pl.col("is_in_play") == True))
-            .sum()
-            .alias("LA_lte_0_num"),
-            (pl.col("is_in_play") == True).sum().alias("LA_lte_0_den"),
-            (
-                100
-                * (
-                    (pl.col("launch_angle") >= 0)
-                    & (pl.col("launch_angle") <= 20)
-                    & (pl.col("is_in_play") == True)
-                ).sum()
-                / (pl.col("is_in_play") == True).sum()
-            ).alias("LD_pct"),
-            (
-                (pl.col("launch_angle") >= 0)
-                & (pl.col("launch_angle") <= 20)
-                & (pl.col("is_in_play") == True)
-            )
-            .sum()
-            .alias("LD_pct_num"),
-            (pl.col("is_in_play") == True).sum().alias("LD_pct_den"),
-            (
-                100
-                * (
-                    (pl.col("launch_angle") >= 20) & (pl.col("is_in_play") == True)
-                ).sum()
-                / (pl.col("is_in_play") == True).sum()
-            ).alias("LA_gte_20"),
-            ((pl.col("launch_angle") >= 20) & (pl.col("is_in_play") == True))
-            .sum()
-            .alias("LA_gte_20_num"),
-            (pl.col("is_in_play") == True).sum().alias("LA_gte_20_den"),
+            *launch_angle_expressions(include_counts=True),
             pl.mean("primary_velo").alias("fastball_velo"),
             pl.col("primary_velo").is_not_null().sum().alias("fastball_velo_n"),
             pl.max("pitch_velo").alias("max_velo"),
@@ -1430,29 +1363,7 @@ def build_team_hitting(df: pl.DataFrame) -> pl.DataFrame:
                     * ((pl.col("whiff") == 1) & (pl.col("pitch_velo") >= 95)).sum()
                     / ((pl.col("swing") == 1) & (pl.col("pitch_velo") >= 95)).sum()
                 ).alias("whiffs_vs_95"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") < 0) & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LA_lte_0"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") >= 0)
-                        & (pl.col("launch_angle") <= 20)
-                        & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LD_pct"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") >= 20) & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LA_gte_20"),
+                *launch_angle_expressions(include_counts=False),
                 (
                     100
                     * (
@@ -1545,29 +1456,7 @@ def build_league_hitting(df: pl.DataFrame) -> pl.DataFrame:
                         (pl.col("swing") == 1) & (pl.col("pi_pitch_group") != "FA")
                     ).sum()
                 ).alias("secondary_whiff_pct"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") < 0) & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LA_lte_0"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") >= 0)
-                        & (pl.col("launch_angle") <= 20)
-                        & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LD_pct"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") >= 20) & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LA_gte_20"),
+                *launch_angle_expressions(include_counts=False),
                 (
                     100
                     * (
@@ -1674,29 +1563,7 @@ def build_team_pitching(df: pl.DataFrame, extra_group_cols: list[str] | None = N
                     / pl.len()
                 ).alias("CSW"),
                 (100 * pl.col("pred_whiff_base").mean()).alias("pWhiff"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") < 0) & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LA_lte_0"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") >= 0)
-                        & (pl.col("launch_angle") <= 20)
-                        & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LD_pct"),
-                (
-                    100
-                    * (
-                        (pl.col("launch_angle") >= 20) & (pl.col("is_in_play") == True)
-                    ).sum()
-                    / (pl.col("is_in_play") == True).sum()
-                ).alias("LA_gte_20"),
+                *launch_angle_expressions(include_counts=False),
                 pl.mean("primary_velo").alias("fastball_velo"),
                 pl.mean("primary_vaa").alias("fastball_vaa"),
             ]
@@ -1743,27 +1610,7 @@ def build_league_pitching(df: pl.DataFrame) -> pl.DataFrame:
                 / pl.len()
             ).alias("CSW"),
             (100 * pl.col("pred_whiff_base").mean()).alias("pWhiff"),
-            (
-                100
-                * ((pl.col("launch_angle") < 0) & (pl.col("is_in_play") == True)).sum()
-                / (pl.col("is_in_play") == True).sum()
-            ).alias("LA_lte_0"),
-            (
-                100
-                * (
-                    (pl.col("launch_angle") >= 0)
-                    & (pl.col("launch_angle") <= 20)
-                    & (pl.col("is_in_play") == True)
-                ).sum()
-                / (pl.col("is_in_play") == True).sum()
-            ).alias("LD_pct"),
-            (
-                100
-                * (
-                    (pl.col("launch_angle") >= 20) & (pl.col("is_in_play") == True)
-                ).sum()
-                / (pl.col("is_in_play") == True).sum()
-            ).alias("LA_gte_20"),
+            *launch_angle_expressions(include_counts=False),
             pl.mean("primary_velo").alias("fastball_velo"),
             pl.mean("primary_vaa").alias("fastball_vaa"),
         ]
@@ -1972,8 +1819,11 @@ def apply_stuff_grade(
     grade_col: str = "stuff",
 ) -> pl.DataFrame:
     """Apply stuff grades to aggregated data using precomputed percentiles."""
-    if df.is_empty() or raw_col not in df.columns or percentiles.is_empty():
+    if df.is_empty() or raw_col not in df.columns:
         return df
+    if percentiles.is_empty():
+        # Spring games precede the first qualifying regular-season pitch sample.
+        return df.with_columns(pl.lit(None, dtype=pl.Int64).alias(grade_col))
 
     df = df.join(percentiles, on=["season", "pitch_tag"], how="left")
     grade_expr = (
@@ -2520,7 +2370,7 @@ def _build_outputs(
     # Tag pitches for aggregation
     pitch = _tag_pitch(pitch)
     # Derive game_type_group for all downstream groupings
-    pitch = _add_game_type_group(pitch)
+    pitch = competitive_tracking(_add_game_type_group(pitch))
     # Cast numeric-as-string columns (Statcast metrics ingested as text).
     # Without this, pl.mean() silently returns null for these aggregations.
     _numeric_string_cols = (
@@ -2855,11 +2705,12 @@ def main(
     parquet_path_level1: Path | None = None,
     parquet_path_no_level1: Path | None = None,
     input_dir: Path | None = None,
+    chunks_only: bool = False,
 ) -> None:
     """Read parquet data and generate aggregated parquet files."""
     out_dir.mkdir(parents=True, exist_ok=True)
     input_dir = input_dir or out_dir
-    if not chunk_by_season:
+    if not chunk_by_season and not chunks_only:
         if parquet_path is not None:
             print(f"Reading pitch data from {parquet_path}...")
             pitch = pl.read_parquet(parquet_path)
@@ -2948,6 +2799,8 @@ def main(
             write_parquet(df, chunk_name, chunk_dir)
             chunk_map.setdefault(final_name, []).append(chunk_path)
 
+    if chunks_only:
+        return
     print(f"Combining season chunks into {out_dir}...{_mem_note()}")
     for final_name, parts in chunk_map.items():
         lazy_frames = [pl.scan_parquet(p) for p in parts]
@@ -2963,6 +2816,8 @@ def main(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Aggregate pitch data into parquet files")
+    parser.add_argument("--chunks-only", action="store_true",
+                        help="Leave combined tables to the multi-season refresh step.")
     parser.add_argument("--min-season", type=int, default=2015)
     parser.add_argument("--max-season", type=int, default=2025)
     parser.add_argument(
@@ -3020,6 +2875,7 @@ if __name__ == "__main__":
         min_season=args.min_season,
         max_season=args.max_season,
         chunk_by_season=args.chunk_by_season,
+        chunks_only=args.chunks_only,
         chunk_dir=args.chunk_dir,
         parquet_path_level1=args.parquet_path_level1,
         parquet_path_no_level1=args.parquet_path_no_level1,

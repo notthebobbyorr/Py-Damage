@@ -45,7 +45,7 @@ def update_execution(inputs, seasons=None):
         if not frames:continue
         raw=pl.concat(frames,how="diagonal_relaxed")
         join_keys=["game_pk","pitcher_mlbid","pitcher_hand","season","level_id"]
-        metadata=raw.select(join_keys+["split_location","split_half","split_month"]).unique()
+        metadata=raw.select(join_keys+["split_location","split_half","split_month","split_period"]).unique()
         if metadata.select(join_keys).is_duplicated().any():
             raise ValueError("Ambiguous game split metadata; execution grades were not updated.")
         predictions=scored.filter(pl.col("season")==year).collect().rename({"throws":"pitcher_hand","stands":"split_hand"})

@@ -21,9 +21,11 @@ from typing import Optional
 
 import polars as pl
 if __package__ in {None, ""}:
-    from tracking_metrics import miss_distance_expressions
+    from game_recovery import recovered_events
+    from tracking_metrics import competitive_tracking, miss_distance_expressions
 else:
-    from pipeline.tracking_metrics import miss_distance_expressions
+    from pipeline.game_recovery import recovered_events
+    from pipeline.tracking_metrics import competitive_tracking, miss_distance_expressions
 
 _REPO_DIR = Path(__file__).resolve().parent.parent
 CHUNK_DIR = _REPO_DIR / "data" / "output" / "_season_chunks"
@@ -93,11 +95,13 @@ def _common_aggs(df: pl.DataFrame, include_tbf: bool = False, include_pa: bool =
 # Builders
 # ---------------------------------------------------------------------------
 
-def build_hitter_gamelogs(df: pl.DataFrame) -> pl.DataFrame:
+def build_hitter_gamelogs(df: pl.DataFrame, *, by_pitch=False, extra_aggs=()) -> pl.DataFrame:
     keys = [c for c in [
         "batter_mlbid", "hitter_name", "hitting_code",
         "game_pk", "game_date", "season", "level_id", "game_type", "game_type_group",
     ] if c in df.columns]
+    if by_pitch:
+        keys.append("pitch_tag")
     hitter_aggs = _common_aggs(df, include_pa=True)
     hitter_aggs += [
         pl.len().alias("pitches"),
@@ -117,7 +121,7 @@ def build_hitter_gamelogs(df: pl.DataFrame) -> pl.DataFrame:
     ]
     return (
         df.group_by(keys)
-        .agg(hitter_aggs)
+        .agg([*hitter_aggs, *extra_aggs])
         .sort(["season", "game_date", "batter_mlbid"])
     )
 
@@ -277,7 +281,7 @@ def main() -> None:
 
     t0 = perf_counter()
     print(f"Loading {parquet_path.name}...")
-    df = pl.read_parquet(parquet_path)
+    df = recovered_events(pl.scan_parquet(parquet_path), parquet_path).collect()
     print(f"  {len(df):,} rows loaded  ({perf_counter()-t0:.1f}s)")
 
     if args.min_season:
@@ -289,7 +293,7 @@ def main() -> None:
     if "pitch_outcome" in df.columns:
         df = df.filter(pl.col("pitch_outcome") != "NIP")
 
-    df = _add_game_type_group(df)
+    df = competitive_tracking(_add_game_type_group(df))
 
     seasons = sorted(df["season"].drop_nulls().unique().to_list())
     print(f"  Seasons: {seasons}")

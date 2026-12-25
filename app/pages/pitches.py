@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.combined_splits import SPLIT_TABS, split_rows
 from app.filters import apply_workload_maximum, maximum_workload_controls
 
 import numpy as np
@@ -689,7 +690,7 @@ def pitch_comps():
         from app.datasets import pitchers_reg_df, pitcher_mlb_eq_coeffs
         comp_df = translate_fastball_vaa(comp_df, pitchers_reg_df, pitcher_mlb_eq_coeffs)
         st.caption("Fastball VAA uses the existing pitcher-level translation as an approximation. Other metrics and non-fastball VAA remain observed values.")
-    st.caption("HR/pitches% uses total pitches; pitch-type TBF is unavailable in the saved data.")
+    st.caption("HR/Pitches (%) uses total pitches. The saved data does not include TBF by pitch type.")
 
     level_map = {"MLB": 1, "Triple-A": 11, "Low-A": 14, "Low Minors": 16}
     target_level = st.selectbox(
@@ -961,7 +962,7 @@ def pitch_splits():
     """Individual Pitches - Splits page (placeholder)"""
     st.title("Individual Pitch Splits")
 
-    tabs = st.tabs(["vL / vR", "Home / Away", "1H / 2H", "Monthly", "Combined Splits"])
+    tabs = st.tabs([*SPLIT_TABS, "Combined Splits"])
     with tabs[-1]:
         from app.combined_splits import render_combined_splits
         render_combined_splits("pitch")
@@ -970,19 +971,9 @@ def pitch_splits():
         st.info("Missing pitch_types_splits.csv")
         return
 
-    split_map = {
-        "vL / vR": "vs L/R",
-        "Home / Away": "Home/Away",
-        "1H / 2H": "1st Half/2nd Half",
-        "Monthly": "Monthly",
-    }
-
-    for idx, tab_name in enumerate(split_map.keys()):
+    for idx, (tab_name, split_type) in enumerate(SPLIT_TABS.items()):
         with tabs[idx]:
-            split_type = split_map[tab_name]
-            split_df = pitch_type_splits_df[
-                pitch_type_splits_df["split_type"] == split_type
-            ].copy()
+            split_df = split_rows(pitch_type_splits_df, split_type, "pitch")
             if split_df.empty:
                 available = sorted(
                     pitch_type_splits_df["split_type"].dropna().unique().tolist()

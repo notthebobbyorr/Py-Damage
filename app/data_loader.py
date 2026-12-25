@@ -7,7 +7,11 @@ import pandas as pd
 import streamlit as st
 
 from app.config import DATA_DIR
+from app.season_data import (
+    SEASON_TABLES, TEAM_TABLES, align_season_table, official_counts, season_data, snapshot_version,
+)
 from app.swing_rates import add_swing_rates
+from pipeline.split_paths import split_target
 
 _NAME_COLS = {"hitter_name", "name", "pitcher_name", "runner_name"}
 
@@ -19,15 +23,14 @@ def _to_ascii(val: object) -> object:
 
 
 @st.cache_resource(ttl=86400, max_entries=20)
-def _load_csv_cached(path_str: str, mtime: float) -> pd.DataFrame:
+def _load_csv_cached(path_str: str, mtime: float, version=None) -> pd.DataFrame:
     path = Path(path_str)
     if not path.exists():
         return pd.DataFrame()
-    if path.suffix == ".parquet":
-        df = add_swing_rates(_read_parquet(path))
-        return _optimize_dataframe_memory(df)
-    df = add_swing_rates(pd.read_csv(path))
-    return _optimize_dataframe_memory(df)
+    df = _read_parquet(path) if path.suffix == ".parquet" else pd.read_csv(path)
+    if path.stem.startswith("damage_pos_") or path.stem in SEASON_TABLES or path.stem in TEAM_TABLES:
+        df = align_season_table(df, path.stem, season_data(version), official_counts(version))
+    return _optimize_dataframe_memory(add_swing_rates(df))
 
 
 def _read_parquet(path: Path) -> pd.DataFrame:
@@ -82,7 +85,10 @@ def load_csv(name: str) -> pd.DataFrame:
             path = parquet_path
     if not path.exists():
         return pd.DataFrame()
-    return _load_csv_cached(str(path), path.stat().st_mtime)
+    local = split_target(path)
+    if local != path and local.exists():
+        path = local
+    return _load_csv_cached(str(path), path.stat().st_mtime, snapshot_version())
 
 
 def load_damage_df() -> pd.DataFrame:
@@ -90,9 +96,9 @@ def load_damage_df() -> pd.DataFrame:
     candidates = sorted(DATA_DIR.glob("damage_pos_2015_[0-9][0-9][0-9][0-9].parquet"))
     if candidates:
         path = candidates[-1]
-        return _load_csv_cached(str(path), path.stat().st_mtime)
+        return _load_csv_cached(str(path), path.stat().st_mtime, snapshot_version())
     candidates = sorted(DATA_DIR.glob("damage_pos_2015_[0-9][0-9][0-9][0-9].csv"))
     if candidates:
         path = candidates[-1]
-        return _load_csv_cached(str(path), path.stat().st_mtime)
+        return _load_csv_cached(str(path), path.stat().st_mtime, snapshot_version())
     return pd.DataFrame()

@@ -2,6 +2,7 @@
 import pandas as pd
 import streamlit as st
 from app.comparison_metrics import MAIN_METRICS, comparison_metric
+from app.player_card_layout import plot_display_label
 
 PRESETS = {
     "hitter": {
@@ -55,16 +56,21 @@ def comparison_columns(kind, df, display_map, defaults, key, equivalent=False, a
             st.session_state[key] = [c for c in mapping[name] if c in options]
     def customize():
         st.session_state[preset_key] = "Custom"
+
+    def option_label(column):
+        return plot_display_label(labels[column]) if column in labels else column
+
     preset = st.selectbox("Comparison preset", ["Custom", *mapping], key=preset_key, on_change=select_preset)
     if key in st.session_state:
         st.session_state[key] = list(dict.fromkeys(resolve(c) for c in st.session_state[key] if resolve(c) in options))
     else:
         st.session_state[key] = [c for c in defaults if c in options]
     if preset != "Custom":
-        missing = [labels.get(c, c) for c in mapping[preset] if c not in options or not df[c].notna().any()]
+        missing = [option_label(c) for c in mapping[preset] if c not in options or not df[c].notna().any()]
         if missing:
             st.warning("Unavailable preset metrics: " + ", ".join(missing))
-    selected = st.multiselect("Similarity Score Columns", options, key=key, format_func=lambda c: labels.get(c,c), on_change=customize)
+    selected = st.multiselect("Similarity Score Columns", options, key=key,
+                              format_func=option_label, on_change=customize)
     return selected, labels
 
 

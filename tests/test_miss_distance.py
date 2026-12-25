@@ -13,6 +13,16 @@ from pipeline.build_gamelogs import build_hitter_gamelogs, build_pitcher_gamelog
 
 
 class MissDistanceTests(unittest.TestCase):
+    def test_refresh_keeps_separate_samples_for_player_aliases_and_pitching_hands(self):
+        plays = pl.DataFrame({
+            "pitcher_mlbid": 1, "pitcher_hand": ["L", "L", "R"], "name": ["Jo", "Joe", "Joe"],
+            "season": 2026, "level_id": 1, "miss_distance": [1., None, 9.],
+        })
+        table, keys = aggregate_for(plays, "pitcher", "season", plays)
+        self.assertEqual(len(table), 3)
+        self.assertEqual(table["miss_distance_n"].sum(), 2)
+        self.assertIn("pitcher_hand", keys)
+
     def test_only_recorded_values_enter_the_mean(self):
         frame = pl.DataFrame({'team': ['A']*5, 'miss_distance': ['1', None, '9', 'NaN', 'bad']})
         row = frame.group_by('team').agg(miss_distance_expressions(frame)).row(0, named=True)

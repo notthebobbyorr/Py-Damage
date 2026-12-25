@@ -1,38 +1,49 @@
 from __future__ import annotations
 
+import re
+
 import streamlit as st
+
+from app.stat_names import stat_label
+
+
+def _glossary(text):
+    st.markdown(re.sub(r"^\*\*(.+?)\*\*:", lambda m: f"**{stat_label(m[1])}**:",
+                       text, flags=re.MULTILINE))
 
 
 def glossary_hitting():
     """Glossary - Hitting page"""
     st.title("Glossary - Hitting")
 
-    st.markdown("""
+    _glossary("""
 ### Hitting Metrics Glossary
 
 **Damage/BBE (%)**: Percentage of batted ball events that result in "damage" (extra-base hits or hard-hit balls likely to result in positive outcomes).
 
 **90th Pctile EV**: The 90th percentile exit velocity for a player's batted balls.
 
-**Pulled FB (%)**: Percentage of fly balls that are pulled to the pull side.
+**Pulled FB (%)**: Percentage of all batted ball events (BBE) hit at a launch angle of at least 20° with a handedness-adjusted spray angle below −15°. For example, 12 pulled fly balls in 100 BBE yield a rate of 12%.
 
-**LA>=20%**: Percentage of batted balls with launch angle of 20 degrees or higher (fly balls).
+**LA>=20 (%)**: Percentage of batted balls with launch angle of 20 degrees or higher (fly balls).
 
-**LA<=0%**: Percentage of batted balls with launch angle of 0 degrees or lower (ground balls).
+**0<LA<20 (%)**: Percentage of all BBE with a launch angle strictly above 0° and below 20°. A ball at exactly 0° counts toward LA<=0 (%), and one at exactly 20° counts toward LA>=20 (%).
+
+**LA<=0 (%)**: Percentage of batted balls with launch angle of 0 degrees or lower (ground balls).
 
 **SEAGER**: A composite metric measuring overall hitting quality and approach.
 
 **Selectivity (%)**: Measure of a hitter's ability to swing at strikes and take balls.
 
-**Hittable Pitch Take (%)**: Percentage of hittable pitches that the batter takes (does not swing at).
+**Hittable Pitches Taken (%)**: Of all pitches the hitter took, the percentage the model classified as hittable. For example, if 8 of 40 takes were hittable, the rate is 20%.
 
 **Chase (%)**: Percentage of pitches outside the zone that the batter swings at.
 
 **Z-Contact (%)**: Contact rate on pitches in the strike zone.
 
-**Whiff vs. Secondaries (%)**: Whiff rate against secondary pitches (breaking balls, offspeed).
+**Whiff Vs. Secondaries (%)**: Whiff rate against secondary pitches (breaking balls, offspeed).
 
-**Whiff vs. 95+ (%)**: Whiff rate against fastballs 95 mph or higher.
+**Whiff Vs. 95+ (%)**: Percentage of swings that missed on pitches of any type thrown at 95 mph or higher.
 
 **Contact Over Expected (%)**: Contact rate compared to expected contact rate based on pitch characteristics. Only applied to hitter swings.
                 
@@ -42,7 +53,7 @@ def glossary_hitting():
                 
 **SB**: Stolen Bases.
 
-**VBA**: Vertical Bat Angle, or swing tilt.
+**Swing Path Tilt (°)**: The tilt of the bat’s swing path, measured in degrees.
 
 **Intercept X**: Horizontal inches away from the hitter's center of mass at which he makes contact or comes closest to the ball while swinging.
 
@@ -56,7 +67,7 @@ def glossary_pitching():
     """Glossary - Pitching page"""
     st.title("Glossary - Pitching")
 
-    st.markdown("""
+    _glossary("""
 ### Pitching Metrics Glossary
 
 **Pitch Grade**: Overall pitch quality metric. Higher is better. Max is 80, min is 20. League median is typically within a few points of 50. Applied within pitch types.
@@ -65,13 +76,13 @@ def glossary_pitching():
 
 **FA mph**: Average fastball velocity.
 
-**Max FA mph**: Maximum fastball velocity.
+**Max Velo (mph)**: Highest recorded pitch velocity in the selected sample. A pitch-type split includes only that type.
 
 **FA VAA**: Vertical approach angle of that pitcher's most-used fastball. Lower values indicate a flatter fastball. A good rule of thumb is that a 4 or lower is an elite "rising" fastball. League average is typically around 5.
 
 **FA Usage (%)**: Percentage of pitches that are fastballs (4-seam fastballs, sinkers, or hard cutters).
 
-**BR spin**: Avg spin rate (RPM) of a pitcher's breaking balls.
+**BR Spin**: Avg spin rate (RPM) of a pitcher's breaking balls.
 
 **SwStr (%)**: Swinging strike percentage.
                 
@@ -91,9 +102,11 @@ def glossary_pitching():
 
 **CSW (%)**: Called strikes plus whiffs percentage.
 
-**LA>=20%**: Percentage of batted balls allowed with a launch angle of at least 20 degrees. Lower rates earn higher pitching percentiles.
+**LA>=20 (%)**: Percentage of batted balls allowed with a launch angle of at least 20 degrees. Lower rates earn higher pitching percentiles.
 
-**LA<=0%**: Percentage of batted balls with launch angle of 0 degrees or lower (ground balls).
+**0<LA<20 (%)**: Percentage of all batted balls allowed with a launch angle strictly above 0° and below 20°. Exactly 0° counts toward LA<=0 (%) and exactly 20° counts toward LA>=20 (%).
+
+**LA<=0 (%)**: Percentage of batted balls with launch angle of 0 degrees or lower (ground balls).
 
 **Vertical Release (ft.)**: Vertical release point in feet.
 

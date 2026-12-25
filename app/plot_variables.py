@@ -1,5 +1,6 @@
 """Explicit categorical and continuous plot variables."""
 import pandas as pd
+from app.combined_split_config import PERIOD_LABEL, PERIODS
 
 MONTH_ORDER = {"January": 1, "February": 2, "March/April": 3.5, "May": 5, "June": 6, "July": 7,
                "August": 8, "September": 9, "September/October": 9.5, "October": 10, "November": 11, "December": 12}
@@ -35,6 +36,8 @@ def plot_values(series, mode, column, years=None):
         values = series.astype("string").map(MONTH_ORDER)
     elif column == "Half":
         values = series.astype("string").map({"1st Half": 1, "2nd Half": 2})
+    elif column == PERIOD_LABEL or (column == "Split" and series.dropna().isin(PERIODS).all()):
+        values = series.astype("string").map({PERIODS[0]: 1, PERIODS[1]: 2})
     elif pd.api.types.is_datetime64_any_dtype(series):
         return series
     else:
@@ -48,7 +51,7 @@ def add_plot_lines(fig, frame, x, y, color, discrete_color, month_order):
     """Connect observations within player/pitch/split series, in axis order."""
     import plotly.graph_objects as go
     identities = ["Name","Player ID","Season","Team","Pitch Type","Pitcher Hand",
-                  "Opponent Hand","Home / Away","Half","Pitch Group","Split"]
+                  "Opponent Hand","Home / Away","Half",PERIOD_LABEL,"Pitch Group","Split"]
     groups = [c for c in identities if c in frame and c not in {x,y}]
     if discrete_color and color not in groups:
         groups.append(color)

@@ -5,6 +5,7 @@ import re
 import numpy as np
 import pandas as pd
 import streamlit as st
+from app.player_card_layout import plot_display_label
 
 from app.auth import _is_user_subscribed
 from app.config import (
@@ -55,7 +56,7 @@ def comparison_pool_filters(
             if col not in df.columns:
                 continue
             minimum = st.number_input(
-                f"Minimum {col}", min_value=0.0, value=float(defaults.get(col, 0)),
+                f"Minimum {plot_display_label(col)}", min_value=0.0, value=float(defaults.get(col, 0)),
                 key=f"{key_prefix}_{col}_minimum",
             )
             values = pd.to_numeric(filtered[col], errors="coerce")
@@ -199,8 +200,8 @@ def split_workload_controls(df, key_prefix, pitching=False, default_minimum=100.
         column = "bbe" if label == "BBE" else label
         if column in df.columns:
             choices[label] = column
-    choice = st.selectbox("Filter By", list(choices), key=key_prefix + "_metric")
-    minimum = st.number_input("Minimum " + choice, min_value=0.0,
+    choice = st.selectbox("Filter By", list(choices), format_func=plot_display_label, key=key_prefix + "_metric")
+    minimum = st.number_input("Minimum " + plot_display_label(choice), min_value=0.0,
                               value=float(default_minimum) if choice == "# (pitches)" else 0.0,
                               key=key_prefix + "_minimum_" + choices[choice])
     maximum_workload_controls(choices,key_prefix)
@@ -213,9 +214,9 @@ def maximum_workload_controls(choices, key_prefix):
         st.session_state[key_prefix + "_maximum"] = None
     def clear_value():
         st.session_state[key_prefix + "_maximum"] = None
-    label = st.selectbox("Limit By",list(choices),index=None,placeholder="No limit",
+    label = st.selectbox("Limit By",list(choices),format_func=plot_display_label,index=None,placeholder="No limit",
         key=key_prefix+"_limit_by",on_change=clear_value)
-    maximum = st.number_input("Maximum" + (" " + label if label else ""),min_value=0.0,value=None,
+    maximum = st.number_input("Maximum" + (" " + plot_display_label(label) if label else ""),min_value=0.0,value=None,
         placeholder="No maximum",disabled=label is None,key=key_prefix+"_maximum")
     st.session_state[key_prefix+"_limit_column"] = choices.get(label)
     if label is not None or maximum is not None:
@@ -254,12 +255,12 @@ def apply_maximum_filters(df, key_prefix, workload_kind=None):
             for column in wanted:
                 values["Season " + ("BBE" if column == "bbe" else column) + " (regular season)"] = pd.Series(lookup[column].values, index=df.index)
     with st.expander("Maximum filters", expanded=False):
-        selected = st.multiselect("Cap columns", list(values), key=key_prefix + "_cap_columns")
+        selected = st.multiselect("Cap columns", list(values), format_func=plot_display_label, key=key_prefix + "_cap_columns")
         mask = pd.Series(True, index=df.index)
         for column in selected:
             finite = values[column].replace([np.inf, -np.inf], np.nan).dropna()
             default = 0.0 if column in {"GS", "Season GS (regular season)"} else (float(finite.max()) if len(finite) else 0.0)
-            maximum = st.number_input("Maximum " + column, value=default, key=key_prefix + "_cap_" + column)
+            maximum = st.number_input("Maximum " + plot_display_label(column), value=default, key=key_prefix + "_cap_" + column)
             mask &= values[column] <= maximum
     return df[mask].copy()
 
@@ -360,7 +361,7 @@ def _render_custom_column_builder(df: pd.DataFrame, key_prefix: str) -> None:
         with builder_col1:
             base = st.multiselect(
                 "Base columns (applied left-to-right)",
-                options=candidate_cols,
+                options=candidate_cols, format_func=plot_display_label,
                 key=f"{key_prefix}_custom_base",
                 max_selections=4,
             )
@@ -394,7 +395,7 @@ def _render_custom_column_builder(df: pd.DataFrame, key_prefix: str) -> None:
         for idx, spec in enumerate(existing):
             row1, row2 = st.columns([5, 1])
             with row1:
-                expr = f" {spec['op']} ".join(spec["base_cols"])
+                expr = f" {spec['op']} ".join(map(plot_display_label, spec["base_cols"]))
                 st.write(f"**{spec['name']}** = `{expr}`")
             with row2:
                 if st.button("Remove", key=f"{key_prefix}_custom_rm_{idx}"):
@@ -414,25 +415,26 @@ def apply_column_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
             if col.startswith("__"):
                 continue
             col_key = f"{key_prefix}_{col}"
+            label = plot_display_label(col)
             if pd.api.types.is_numeric_dtype(df[col]):
                 op = st.selectbox(
-                    f"{col} filter",
+                    f"{label} filter",
                     options=["(no filter)", "=", "<", "<=", ">", ">=", "between"],
                     key=f"{col_key}_op",
                 )
                 if op == "(no filter)":
                     continue
                 if op == "between":
-                    low = st.number_input(f"{col} min", key=f"{col_key}_min", value=0.0)
+                    low = st.number_input(f"{label} min", key=f"{col_key}_min", value=0.0)
                     high = st.number_input(
-                        f"{col} max", key=f"{col_key}_max", value=0.0
+                        f"{label} max", key=f"{col_key}_max", value=0.0
                     )
                     filtered = filtered[
                         (filtered[col] >= low) & (filtered[col] <= high)
                     ]
                 else:
                     value = st.number_input(
-                        f"{col} value", key=f"{col_key}_val", value=0.0
+                        f"{label} value", key=f"{col_key}_val", value=0.0
                     )
                     if op == "=":
                         filtered = filtered[filtered[col] == value]
@@ -446,13 +448,13 @@ def apply_column_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
                         filtered = filtered[filtered[col] >= value]
             else:
                 op = st.selectbox(
-                    f"{col} filter",
+                    f"{label} filter",
                     options=["(no filter)", "=", "contains"],
                     key=f"{col_key}_op",
                 )
                 if op == "(no filter)":
                     continue
-                value = st.text_input(f"{col} value", key=f"{col_key}_val", value="")
+                value = st.text_input(f"{label} value", key=f"{col_key}_val", value="")
                 if value:
                     if op == "=":
                         filtered = filtered[filtered[col] == value]

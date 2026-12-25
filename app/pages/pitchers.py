@@ -1,11 +1,14 @@
 from __future__ import annotations
+from app.combined_splits import SPLIT_TABS, split_rows
 from app.filters import apply_workload_maximum, maximum_workload_controls
 
 import numpy as np
 import pandas as pd
 import streamlit as st
+from app.player_card_layout import plot_display_label
 from app.comps import comparison_columns, prepare_comparison_metrics
 from app.comparison_metrics import comparison_metric
+from app.season_data import baseball_ip
 
 from app.aggregates import PITCHER_SPEC, render_span_tab, with_pitching_launch_angle_rate
 from app.config import (
@@ -883,13 +886,15 @@ def pitcher_mlb_equivalencies():
         options=metric_base_cols,
         default=default_metrics,
         key="pitcher_mlb_eq_metrics",
-        format_func=lambda col: _pitcher_display_map().get(col, col),
+        format_func=lambda col: plot_display_label(_pitcher_display_map().get(col, col)),
     )
     if not selected_metrics:
         st.info("Select at least one metric column.")
         return
 
     table_df = view.copy()
+    if "IP" in table_df:
+        table_df["IP"] = baseball_ip((table_df.IP * 3).round())
     for col in selected_metrics:
         eq_col = f"{col}_mlb_eq"
         delta_col = f"{col}_mlb_delta"
@@ -959,7 +964,7 @@ def pitcher_mlb_equivalencies():
                 ),
             )
             coeff_df["metric"] = coeff_df["metric"].map(
-                lambda c: _pitcher_display_map().get(c, c)
+                lambda c: plot_display_label(_pitcher_display_map().get(c, c))
             )
             coeff_df = coeff_df.rename(
                 columns={
@@ -1171,7 +1176,7 @@ def pitcher_splits():
     """Pitchers - Splits page (placeholder)"""
     st.title("Pitcher Splits")
 
-    tabs = st.tabs(["vL / vR", "Home / Away", "1H / 2H", "Monthly", "Combined Splits"])
+    tabs = st.tabs([*SPLIT_TABS, "Combined Splits"])
     with tabs[-1]:
         from app.combined_splits import render_combined_splits
         render_combined_splits("pitcher")
@@ -1180,19 +1185,9 @@ def pitcher_splits():
         st.info("Missing pitcher_splits.csv")
         return
 
-    split_map = {
-        "vL / vR": "vs L/R",
-        "Home / Away": "Home/Away",
-        "1H / 2H": "1st Half/2nd Half",
-        "Monthly": "Monthly",
-    }
-
-    for idx, tab_name in enumerate(split_map.keys()):
+    for idx, (tab_name, split_type) in enumerate(SPLIT_TABS.items()):
         with tabs[idx]:
-            split_type = split_map[tab_name]
-            split_df = pitcher_splits_df[
-                pitcher_splits_df["split_type"] == split_type
-            ].copy()
+            split_df = split_rows(pitcher_splits_df, split_type, "pitcher")
             if split_df.empty:
                 available = sorted(
                     pitcher_splits_df["split_type"].dropna().unique().tolist()

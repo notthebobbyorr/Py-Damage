@@ -12,11 +12,11 @@ sys.path.insert(0, str(ROOT))
 from pipeline.backfill_bat_tracking import write_updated, OUT
 from pipeline.build_combined_splits import add_dimensions
 from pipeline.data_aggregate import (
-    _add_game_type_group, _tag_pitch, _normalize_team_codes, _split_vs_lr,
+    _add_game_type_group, _tag_pitch, _normalize_player_names, _normalize_team_codes, _split_vs_lr,
     _split_home_away, _split_month, _split_half, _with_split,
 )
 from pipeline.pitch_split_games import apply_game_classifications, CACHE
-from pipeline.tracking_metrics import miss_distance_expressions
+from pipeline.tracking_metrics import competitive_tracking, miss_distance_expressions
 
 METRICS = ['miss_distance', 'miss_distance_n']
 
@@ -50,6 +50,12 @@ def aggregate_for(pitch, kind, mode, frame, dims=None, expressions=miss_distance
                 'team_hitter': ['hitting_code'], 'team_pitcher': ['pitching_code'],
                 'league_hitter': [], 'league_pitcher': [], 'league_pitch': ['pitch_tag', 'pitcher_hand'],
                 'park': ['park_mlbid', 'home_team', 'stands']}[kind]
+    # Match the original aggregation when one ID had multiple names or throwing hands.
+    if mode in {'season', 'splits'} and kind in {'hitter', 'pitcher', 'pitch'}:
+        labels = ['hitter_name'] if hitting else ['name', 'pitcher_hand']
+        identity += [c for c in labels if c in frame.columns and c in pitch.columns]
+    if mode == 'combined' and kind in {'pitcher', 'pitch'}:
+        identity.append('pitcher_hand')
     keys = identity + [c for c in ['season', 'level_id', 'game_type_group'] if c in frame.columns]
     if kind.startswith('team_'):
         pitch = _normalize_team_codes(pitch, identity[0])
@@ -58,7 +64,9 @@ def aggregate_for(pitch, kind, mode, frame, dims=None, expressions=miss_distance
         team_col = 'hitting_code' if hitting else 'pitching_code'
         if team_col in frame.columns: keys.append(team_col)
     if mode in {'combined', 'group'}:
-        pitch = apply_game_classifications(pitch.lazy(), pl.read_parquet(CACHE)).filter(pl.col('game_type') == 'R').collect()
+        pitch = apply_game_classifications(pitch.lazy(), pl.read_parquet(CACHE).unique()).collect()
+        if dims != ['split_period']:
+            pitch = pitch.filter(pl.col('game_type') == 'R')
         pitch = add_dimensions(pitch, hitting)
         if kind == 'team_hitter':
             pitch = pitch.with_columns(pl.col('hitting_code').replace('OAK', 'ATH'))
@@ -115,7 +123,8 @@ def main():
     columns = ['batter_mlbid', 'pitcher_mlbid', 'season', 'level_id', 'game_type', 'game_pk',
         'game_date', 'hitting_code', 'pitching_code', 'home_team', 'away_team', 'half_inning',
         'home_mlbid', 'away_mlbid', 'throws', 'stands', 'pitcher_hand', 'pi_pitch_group',
-        'pi_pitch_type', 'pi_pitch_sub_type', 'park_mlbid', 'miss_distance']
+        'pi_pitch_type', 'pi_pitch_sub_type', 'park_mlbid', 'miss_distance',
+        'bat_speed', 'swing', 'description', 'pitch_outcome', 'exit_velo', 'bbe', 'name', 'hitter_name']
     for path in args.input:
         scan = pl.scan_parquet(path)
         schema = scan.collect_schema()
@@ -123,8 +132,9 @@ def main():
             if year < 2023: continue
             # Unmeasured pitches contribute neither distance nor sample weight.
             # Absent groups merge back as blank means and zero recorded samples.
-            pitch = _tag_pitch(_add_game_type_group(scan.filter(
-                (pl.col('season') == year) & pl.col('miss_distance').is_not_null()).select(columns).collect()))
+            pitch = scan.filter(pl.col('season') == year).select(columns).collect()
+            pitch = _tag_pitch(competitive_tracking(_add_game_type_group(pitch))).drop_nulls('miss_distance')
+            pitch = _normalize_player_names(pitch)
             cache = {}
             for target in paths:
                 if '.season_' in target.name and f'.season_{year}.' not in target.name: continue

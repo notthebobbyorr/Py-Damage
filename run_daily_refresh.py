@@ -15,7 +15,7 @@ Runs the full incremental data pipeline:
 
 Usage:
     python run_daily_refresh.py
-    python run_daily_refresh.py --season 2026 --dry-run
+    python run_daily_refresh.py --dry-run
     python run_daily_refresh.py --game-types R S F D L W
 """
 from __future__ import annotations
@@ -25,9 +25,16 @@ import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 import polars as pl
+import requests
+
+from pipeline.savant_repair import FIELDS as SAVANT_FIELDS, KEYS as PITCH_KEYS, fill_missing, retry_missing
+from pipeline.savant_leaderboards import build_season_snapshot
+from pipeline.season_calendar import ensure_all_star_date
+from pipeline.split_paths import SPLITS, split_chunk, split_target
 
 HERE = Path(__file__).resolve().parent
 DATA_DIR = HERE / "data" / "output"
@@ -38,6 +45,7 @@ LAST_PULL_DATE_FILE = LOGS_DIR / "last_pull_date.txt"
 REQUIREMENTS_FILE = HERE / "requirements.txt"
 
 DEFAULT_GAME_TYPES = ["R", "S", "F", "D", "L", "W"]
+RESUME_ON = date(2027, 3, 1)
 
 # Tables written with pandas dtype optimisation so the app loads them efficiently.
 # Polars-written parquets expand ~20x in memory when pandas reads them as object
@@ -177,6 +185,18 @@ def accumulate_pitch_data(incremental_path: Path, accumulator_path: Path) -> Non
                 f"  Falling back to incremental-only — re-run a full backfill to restore historical data."
             )
             combined = incremental
+        else:
+            # An overlapping pull may precede Savant publication. Carry forward
+            # previous measurements only for the exact same pitch and matchup.
+            if "description" in existing.columns and "game_pk" in incremental.columns:
+                old = existing.filter(
+                    pl.col("description").is_not_null()
+                    & pl.col("game_pk").is_in(incremental["game_pk"].unique().implode())
+                )
+                if len(old):
+                    saved = old.select(PITCH_KEYS + [k for k in SAVANT_FIELDS if k in old])
+                    incremental = fill_missing(combined.tail(len(incremental)).lazy(), saved).collect()
+                    combined = pl.concat([existing, incremental], how="diagonal_relaxed")
     else:
         print("  No existing accumulator found — using incremental as initial file.")
         combined = incremental
@@ -235,6 +255,16 @@ MIN_SEASON_2020_TABLES = {
 }
 
 
+def scan_chunk(path: Path) -> pl.LazyFrame:
+    scan = pl.scan_parquet(split_chunk(path))
+    if path.name.startswith("pitch_types_splits.season_"):
+        # The recovered 2026 chunk encoded these all-null numeric columns as categories.
+        schema = scan.collect_schema()
+        scan = scan.with_columns(pl.col(c).cast(pl.String).cast(pl.Float64)
+                                 for c in ("axis", "primary_axis") if schema.get(c) == pl.Categorical)
+    return scan
+
+
 def stitch_season_chunks(min_season: int, current_season: int) -> None:
     """Combine per-season chunks into final output files in DATA_DIR."""
     print(f"\nStitching season chunks ({min_season}-{current_season}) -> {DATA_DIR}")
@@ -263,11 +293,15 @@ def stitch_season_chunks(min_season: int, current_season: int) -> None:
                 print(f"  No >=2020 chunks for {stem}, skipping.")
                 continue
         out_path = DATA_DIR / f"{stem}.parquet"
+        if stem in SPLITS:
+            out_path = split_target(out_path)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            print(f"Split destination: {out_path}")
         if stem in PANDAS_OPTIMIZED_TABLES:
             # Write with pandas dtype optimisation to prevent ~20x memory expansion
             # when the app loads these files on Streamlit Cloud.
             df = pl.concat(
-                [pl.scan_parquet(p) for p in chunks], how="diagonal_relaxed"
+                [scan_chunk(p) for p in chunks], how="diagonal_relaxed"
             ).collect().to_pandas()
             _write_optimized_parquet(df, out_path)
         else:
@@ -280,58 +314,113 @@ def stitch_season_chunks(min_season: int, current_season: int) -> None:
         print(f"  Wrote {out_path.name} from {len(chunks)} chunks")
 
 
+def refresh_card_leaderboards(season: int) -> None:
+    from pipeline.savant_leaderboards import refresh_leaderboards
+
+    try:
+        refresh_leaderboards(season)
+    except (requests.RequestException, ValueError) as exc:
+        print(f"WARNING - Savant {season} leaderboard refresh failed. Keeping prior data. {exc}",
+              file=sys.stderr)
+
+
+def refresh_player_cards(season: int) -> None:
+    from pipeline.build_player_events import refresh_season
+    from pipeline.build_rolling import build_rolling
+    from pipeline.build_savant_seasons import build_savant_season
+
+    refresh_season(season)
+    build_rolling(season)
+    build_savant_season(season)
+    refresh_card_leaderboards(season)
+
+
+def pull_increment(season, start_date, end_date, game_types, dry_run):
+    """Use a fresh destination so an empty pull can never replay yesterday's file."""
+    target = RAW_DIR / f"pitch_data_{season}_incremental.parquet"
+    cmd = [
+        sys.executable, str(HERE / "pipeline" / "data_pull.py"),
+        "--min-season", str(season), "--max-season", str(season),
+        "--start-date", start_date.isoformat(), "--end-date", end_date.isoformat(),
+        "--game-types", *game_types, "--allow-empty", "--out-file",
+    ]
+    if dry_run:
+        run([*cmd, str(target)], dry_run=True)
+        return target
+    with TemporaryDirectory(dir=RAW_DIR) as folder:
+        staged = Path(folder) / target.name
+        run([*cmd, str(staged)])
+        if not staged.exists() or not pl.scan_parquet(staged).select(pl.len()).collect().item():
+            return None
+        staged.replace(target)
+    return target
+
+
+def has_regular_games(path):
+    if not path.exists():
+        return False
+    return not (pl.scan_parquet(path).filter(
+        (pl.col("game_type") == "R") & pl.col("level_id").is_in([1, 11, 14, 16])
+    ).select("game_type").limit(1).collect().is_empty())
+
+
 def main(
-    season: int,
+    season: int | None,
     min_season: int,
     game_types: list[str],
     dry_run: bool,
-    no_push: bool = False,
+    no_push: bool = True,
     start_date: date | None = None,
     end_date: date | None = None,
 ) -> None:
-    # Ensure we are on main before doing anything — prevents committing to a feature branch
-    run(["git", "checkout", "main"], dry_run=dry_run, cwd=HERE)
-    # Sync local main with the remote first so a PR merged on GitHub is incorporated
-    # rather than overwritten by the amend + force-push in git_push(). Fast-forward
-    # only: if history has diverged in a way that can't fast-forward, abort loudly
-    # instead of silently clobbering remote commits.
-    run(["git", "fetch", "origin", "main"], dry_run=dry_run, cwd=HERE)
-    run(["git", "merge", "--ff-only", "origin/main"], dry_run=dry_run, cwd=HERE)
+    today = date.today()
+    if today < RESUME_ON and not dry_run:
+        print(f"Routine pulls paused until {RESUME_ON}. No data or Git changes.")
+        return
+    if not no_push:
+        if any(split_target(DATA_DIR / f"{stem}.parquet").parent != DATA_DIR for stem in SPLITS):
+            raise PermissionError("Cannot publish while pitcher split tables require local recovery.")
+        run(["git", "checkout", "main"], dry_run=dry_run, cwd=HERE)
+        run(["git", "fetch", "origin", "main"], dry_run=dry_run, cwd=HERE)
+        run(["git", "merge", "--ff-only", "origin/main"], dry_run=dry_run, cwd=HERE)
 
     last_pull_date = read_last_pull_date()
+    end_date = end_date or today - timedelta(days=1)
+    season = season or end_date.year
+    end_date = min(end_date, date(season, 12, 31))
     if start_date is None:
-        start_date = last_pull_date + timedelta(days=1)
-    if end_date is None:
-        end_date = date.today() - timedelta(days=1)
+        start_date = max(last_pull_date + timedelta(days=1), date(season, 1, 1))
+    elif start_date.year != season:
+        raise ValueError("The pull start date must be in the selected season.")
 
     print(f"Last pull date : {last_pull_date}")
     print(f"Pull range     : {start_date} -> {end_date}")
     print(f"Current season : {season}")
     print(f"Game types     : {game_types}")
 
-    if start_date > end_date:
-        print("No new dates to pull. Pipeline complete.")
+    accumulator_path = RAW_DIR / f"pitch_data_{season}.parquet"
+    incremental_path = (pull_increment(season, start_date, end_date, game_types, dry_run)
+                        if start_date <= end_date else None)
+    if incremental_path is None:
+        print("No new pitches. Leaving the last pull date unchanged for late feeds.")
+        if dry_run or not has_regular_games(accumulator_path):
+            return
+        if retry_missing(accumulator_path, season, end_date):
+            refresh_player_cards(season)
+        else:
+            refresh_card_leaderboards(season)
+        build_season_snapshot()
         return
 
-    # ── Step 1: Incremental data pull ──────────────────────────────────────
-    incremental_path = RAW_DIR / f"pitch_data_{season}_incremental.parquet"
-    run(
-        [
-            sys.executable, str(HERE / "pipeline" / "data_pull.py"),
-            "--min-season", str(season),
-            "--max-season", str(season),
-            "--start-date", start_date.isoformat(),
-            "--end-date", end_date.isoformat(),
-            "--game-types", *game_types,
-            "--out-file", str(incremental_path),
-        ],
-        dry_run=dry_run,
-    )
-
     # ── Step 2: Accumulate into season parquet ─────────────────────────────
-    accumulator_path = RAW_DIR / f"pitch_data_{season}.parquet"
     if not dry_run:
         accumulate_pitch_data(incremental_path, accumulator_path)
+        ensure_all_star_date(season)
+    regular = dry_run or has_regular_games(accumulator_path)
+    if regular and not dry_run:
+        # The newest date was just fetched. Revisit older gaps even after the
+        # normal pull watermark has advanced beyond them.
+        retry_missing(accumulator_path, season, end_date - timedelta(days=1))
 
     # ── Step 2b: Score pitch execution (Location V13) ─────────────────────
     run(
@@ -398,16 +487,22 @@ def main(
             dry_run=dry_run,
         )
 
+    if regular and not dry_run:
+        # Classify suspect games before writing the card exports, not a day later.
+        from pipeline.pitch_split_games import verified_games
+        verified_games([pl.scan_parquet(accumulator_path)])
+        refresh_player_cards(season)
+
     # ── Step 4: Re-aggregate current season chunk ──────────────────────────
     # Source tables (Steps 3a/3b) are already updated, so data_aggregate's
-    # internal join will populate p_Damage/p_SwStr in the 2026 chunk directly.
+    # internal join will populate p_Damage/p_SwStr in the current chunk directly.
     run(
         [
             sys.executable, str(HERE / "pipeline" / "data_aggregate.py"),
             "--parquet-path", str(accumulator_path),
             "--min-season", str(season),
             "--max-season", str(season),
-            "--chunk-by-season",
+            "--chunks-only",
             "--chunk-dir", str(CHUNK_DIR),
             "--out-dir", str(DATA_DIR),
         ],
@@ -478,7 +573,7 @@ def main(
         dry_run=dry_run,
     )
 
-    for scope in ["hitter", "team", "league"]:
+    for scope in (["hitter", "team", "league"] if regular else []):
         run(
             [sys.executable, str(HERE / "pipeline" / "build_hitter_pitch_splits.py"),
              "--input", str(RAW_DIR / f"pitch_data_{season}.parquet"),
@@ -502,27 +597,14 @@ def main(
         dry_run=dry_run,
     )
 
-    # Refresh preloaded official MLB hitter totals for the inline detail rows.
-    run(
-        [sys.executable, str(HERE / "pipeline" / "build_official_hitting.py"),
-         "--seasons", str(season)],
-        dry_run=dry_run,
-    )
-
-    run(
-        [sys.executable, str(HERE / "pipeline" / "build_official_pitching.py"),
-         "--seasons", str(season)],
-        dry_run=dry_run,
-    )
-
-    run(
-        [sys.executable, str(HERE / "pipeline" / "build_official_teams.py"),
-         "--seasons", str(season)],
-        dry_run=dry_run,
-    )
+    if regular:
+        for group in ("hitting", "pitching", "teams"):
+            run([sys.executable, str(HERE / "pipeline" / f"build_official_{group}.py"),
+                 "--seasons", str(season)], dry_run=dry_run)
 
     # ── Step 8: Update last pull date ──────────────────────────────────────
     if not dry_run:
+        build_season_snapshot()
         write_last_pull_date(end_date)
         print(f"\nPipeline complete. Data refreshed through {end_date}.")
     else:
@@ -538,8 +620,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--season",
         type=int,
-        default=2026,
-        help="Current season to pull and re-aggregate (default: 2026).",
+        default=None,
+        help="Season to pull and re-aggregate (default: year of the pull end date).",
     )
     parser.add_argument(
         "--min-season",
@@ -559,11 +641,10 @@ if __name__ == "__main__":
         action="store_true",
         help="Print all commands without executing them.",
     )
-    parser.add_argument(
-        "--no-push",
-        action="store_true",
-        help="Skip the automatic git push to GitHub at the end of the pipeline.",
-    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--no-push", dest="no_push", action="store_true", help="Local only, no Git operations (default).")
+    mode.add_argument("--publish", dest="no_push", action="store_false", help="Sync main and publish refreshed outputs.")
+    parser.set_defaults(no_push=True)
     parser.add_argument(
         "--start-date",
         type=date.fromisoformat,

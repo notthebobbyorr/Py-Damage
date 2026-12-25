@@ -82,7 +82,23 @@ class CombinedSplitTests(unittest.TestCase):
         self.assertEqual(result["bbe"].to_list(),[3])
 
     def test_time_dimensions_are_not_crossed_redundantly(self):
-        self.assertFalse(any({"split_half","split_month"}.issubset(d) for d in dimension_sets(True)))
+        for hitter in (True, False):
+            dims = dimension_sets(hitter)
+            self.assertIn(["split_hand", "split_period"], dims)
+            self.assertTrue(all(len({"split_half", "split_month", "split_period"}.intersection(d)) <= 1
+                                for d in dims))
+
+    def test_august_split_keeps_early_and_late_games_and_uses_actual_opportunities(self):
+        dates = ["2026-03-25", "2026-07-31", "2026-07-31", "2026-08-01", "2026-10-04", None]
+        pitch = self.pitches().with_columns(pl.Series("game_date", dates))
+        for hitter in (True, False):
+            ready = add_dimensions(pitch, hitter)
+            self.assertEqual(ready["split_period"].to_list(),
+                             ["1st 4 months"] * 3 + ["Last 2 months"] * 2 + [None])
+        rows = build_intersection(ready, ["split_period"], "pitcher", pl.DataFrame())
+        self.assertEqual(rows["pitches"].sum(), 5)
+        early = rows.filter(pl.col("split_period") == "1st 4 months")
+        self.assertAlmostEqual(early["Swing_pct"].item(), 200 / 3)
 
     def test_legacy_pitch_splits_keep_swing_and_slice_workload_on_refresh(self):
         from pipeline.data_aggregate import build_pitching_splits

@@ -1,10 +1,12 @@
 from __future__ import annotations
+from app.combined_splits import SPLIT_TABS, split_rows
 from app.hitter_pitch_splits import BAT_TRACKING_COLUMNS
 from app.filters import apply_workload_maximum, maximum_workload_controls
 
 import numpy as np
 import pandas as pd
 import streamlit as st
+from app.player_card_layout import plot_display_label
 from app.comps import comparison_columns, prepare_comparison_metrics
 from app.comparison_metrics import comparison_metric
 
@@ -863,7 +865,7 @@ def hitter_mlb_equivalencies():
     selected_metrics = st.multiselect(
         "Metric Columns", options=metric_base_cols, default=default_metrics,
         key="hitter_mlb_eq_metrics",
-        format_func=lambda col: _hitter_display_map().get(col, col),
+        format_func=lambda col: plot_display_label(_hitter_display_map().get(col, col)),
     )
     if not selected_metrics:
         st.info("Select at least one metric column.")
@@ -929,7 +931,7 @@ def hitter_mlb_equivalencies():
                 ),
             )
             coeff_df["metric"] = coeff_df["metric"].map(
-                lambda c: _hitter_display_map().get(c, c)
+                lambda c: plot_display_label(_hitter_display_map().get(c, c))
             )
             coeff_df = coeff_df.rename(
                 columns={
@@ -1121,7 +1123,7 @@ def hitter_splits():
     """Hitters - Splits page"""
     st.title("Hitter Splits")
 
-    tabs = st.tabs(["vL / vR", "Home / Away", "1H / 2H", "Monthly", "Pitch Type Splits", "Combined Splits"])
+    tabs = st.tabs([*SPLIT_TABS, "Pitch Type Splits", "Combined Splits"])
     with tabs[-1]:
         from app.combined_splits import render_combined_splits
         render_combined_splits("hitter")
@@ -1136,19 +1138,9 @@ def hitter_splits():
             st.info("Missing hitter_splits.csv")
         return
 
-    split_map = {
-        "vL / vR": "vs L/R",
-        "Home / Away": "Home/Away",
-        "1H / 2H": "1st Half/2nd Half",
-        "Monthly": "Monthly",
-    }
-
-    for idx, tab_name in enumerate(split_map.keys()):
+    for idx, (tab_name, split_type) in enumerate(SPLIT_TABS.items()):
         with tabs[idx]:
-            split_type = split_map[tab_name]
-            split_df = hitter_splits_df[
-                hitter_splits_df["split_type"] == split_type
-            ].copy()
+            split_df = split_rows(hitter_splits_df, split_type, "hitter")
             if split_df.empty:
                 available = sorted(
                     hitter_splits_df["split_type"].dropna().unique().tolist()

@@ -35,6 +35,12 @@ class ChangesTests(unittest.TestCase):
         self.assertTrue(player_profile(before, after, 1, "id", "name", {"speed": "Speed"}, "PA", 101).empty)
         self.assertTrue(player_profile(before, after[after.id == 2], 1, "id", "name", {"speed": "Speed"}, "PA", 0).empty)
 
+    def test_innings_change_counts_outs_across_an_inning_boundary(self):
+        before = pd.DataFrame({"id": [1], "TBF": [40], "IP": [11.]})
+        result = player_profile(before, before.assign(IP=32 / 3), 1, "id", "name", {}, "TBF", 0)
+        ip = result.set_index("Metric").loc["IP"]
+        self.assertEqual(ip.tolist(), [11., 10.2, -0.1])
+
     def test_team_codes_match_without_numeric_player_ids(self):
         before = pd.DataFrame({"__team_code": ["BOS", "NYY"], "__team_name": ["BOS", "NYY"], "level_id": [1, 1], "PA": [200, 200], "metric": [10., 20.]})
         after = before.copy()

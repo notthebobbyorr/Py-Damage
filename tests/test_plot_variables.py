@@ -6,6 +6,62 @@ from pipeline.combined_execution import grade_slices
 
 
 class PlotVariableTests(unittest.TestCase):
+    def test_table_and_chart_show_friendly_names_but_return_original_export_keys(self):
+        import json
+        from streamlit.testing.v1 import AppTest
+        ui = AppTest.from_string("""
+from unittest.mock import patch
+import pandas as pd
+import streamlit as st
+from app.viz import render_table
+frame = pd.DataFrame({"Whiff%": [22., 19.], "Fast swing %": [10., 24.], "xwOBA": [.3, .4]})
+with patch("app.viz._is_user_subscribed", return_value=True):
+    result = render_table(frame, default_sort_col="Fast swing %")
+st.session_state["export"] = result.to_csv(index=False)
+""", default_timeout=30).run()
+        self.assertFalse(ui.exception)
+        labels = {"Whiff%": "Whiff (%)", "Fast swing %": "Fast Swing (%)", "xwOBA": "xwOBA"}
+        config = json.loads(ui.dataframe[0].proto.columns)
+        for key, label in labels.items():
+            self.assertEqual(config[key]["label"], label)
+        sort = next(box for box in ui.selectbox if box.label == "Sort by")
+        self.assertIn("Fast Swing (%)", sort.options)
+        self.assertEqual(sort.value, "Fast swing %")
+        self.assertIn("Whiff (%) filter", [box.label for box in ui.selectbox])
+        chart = json.loads(ui.get("plotly_chart")[0].proto.spec)
+        for axis, control in [("xaxis", "X column"), ("yaxis", "Y column")]:
+            variable = next(box for box in ui.selectbox if box.label == control)
+            self.assertEqual(chart["layout"][axis]["title"]["text"], labels[variable.value])
+        self.assertIn("Fast swing %", ui.session_state["export"].splitlines()[0])
+
+    def test_pitch_colors_follow_the_pitch_across_pitchers_and_selection_order(self):
+        import json
+        from streamlit.testing.v1 import AppTest
+        from app.pitch_colors import pitch_color
+        ui = AppTest.from_string("""
+import pandas as pd
+from app.viz import _render_plot_controls
+frame = pd.DataFrame({"Game": [1, 2] * 4, "Usage": list(range(8)),
+                      "Pitch Type": ["SW", "SW", "HC", "HC", "HC", "HC", "SW", "SW"],
+                      "Name": ["One"] * 4 + ["Two"] * 4})
+_render_plot_controls(frame, "test", False, set(), None)
+""", default_timeout=30)
+        ui.session_state["test_plot_kind"] = "Line"
+        ui.session_state["test_plot_color"] = "Pitch Type"
+        ui.run()
+        self.assertFalse(ui.exception)
+        traces = json.loads(ui.get("plotly_chart")[0].proto.spec)["data"]
+        markers = {t["name"]: t["marker"]["color"] for t in traces if "markers" in t["mode"]}
+        self.assertEqual(markers, {"HC": "#714124", "SW": "#22B85A"})
+        lines = [t for t in traces if t["mode"] == "lines"]
+        self.assertEqual(len(lines), 4)
+        for trace in lines:
+            self.assertEqual(trace["line"]["color"], markers[trace["legendgroup"]])
+        self.assertEqual(pitch_color("Cutter"), markers["HC"])
+        self.assertEqual(pitch_color("SP"), "#006B3C")
+        self.assertEqual(pitch_color("Splinker"), pitch_color("SP"))
+        self.assertEqual(pitch_color("XX"), "#000000")
+
     def test_variable_only_labels_work_without_player_metadata(self):
         from app.viz import _build_point_labels
         frame=pd.DataFrame({"Velo":[95],"Usage (%)":[30]})

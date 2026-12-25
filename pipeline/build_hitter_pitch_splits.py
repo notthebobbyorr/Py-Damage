@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.hitter_pitch_splits import COLUMNS
+from pipeline.tracking_metrics import competitive_tracking
 from pipeline.pitch_split_games import verified_games, apply_game_classifications
 from pipeline.data_aggregate import (
     _add_game_type_group, _normalize_age_columns, _normalize_player_names, _normalize_team_codes, build_hitters,
@@ -24,7 +25,7 @@ batter_hand pa_id bbe exit_velo launch_angle spray_angle_adj is_in_play swing wh
 is_inzone_pi pi_pitch_group pi_pitch_type pitch_velo damage_pred decision_value pred_whiff_loc
 miss_distance bat_speed swing_length attack_angle attack_direction swing_path_tilt
 intercept_ball_minus_batter_pos_x_inches intercept_ball_minus_batter_pos_y_inches
-hitting_code pitch_outcome game_pk batter_age""".split()
+hitting_code pitch_outcome game_pk batter_age description""".split()
 OPTIONAL_TRACKING = """miss_distance bat_speed swing_length attack_angle attack_direction swing_path_tilt
 intercept_ball_minus_batter_pos_x_inches intercept_ball_minus_batter_pos_y_inches""".split()
 
@@ -38,6 +39,7 @@ def build_splits(pitch, scope="hitter"):
     pitch = pitch.filter(pl.col("game_type_group") == "Regular Season")
     if pitch.is_empty():
         return pl.DataFrame()
+    pitch = competitive_tracking(pitch)
     if scope == "team":
         pitch = _normalize_team_codes(pitch, "hitting_code").with_columns(
             pl.col("hitting_code").replace("OAK", "ATH")

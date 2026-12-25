@@ -4,11 +4,45 @@ import streamlit as st
 from app.filters import apply_workload_maximum
 
 from app.config import DATA_DIR, LEVEL_LABELS, ABS_GRADIENT_COLS_PITCHERS, ABS_GRADIENT_COLS_PITCH_TYPES, DEFAULT_NO_FORMAT_COLS
-from app.data_loader import load_csv
+from app.data_loader import _read_parquet, load_csv
 from app.filters import split_workload_controls, numeric_filter, filter_by_values, download_button
 from app.hitter_pitch_splits import COLUMNS, HITTING_REVERSE_COLUMNS
 from app.viz import render_table
-from app.combined_split_config import DIMENSIONS, PITCH_COLUMNS
+from app.combined_split_config import DIMENSIONS, PITCH_COLUMNS, PERIOD_LABEL, TIME_DIMENSIONS
+from app.utils import _normalize_team_col
+
+
+SPLIT_TABS = {
+    "vL / vR": "vs L/R", "Home / Away": "Home/Away", "1H / 2H": "1st Half/2nd Half",
+    "Monthly": "Monthly", PERIOD_LABEL: PERIOD_LABEL,
+}
+
+
+@st.cache_resource(max_entries=5, show_spinner=False)
+def _period_table(kind, files):
+    # Unused spin-axis fields change type between seasons.
+    table = pd.concat([_read_parquet(path).drop(columns=["axis", "primary_axis"], errors="ignore")
+                       for path, _ in files], ignore_index=True)
+    table = table.rename(columns={"split_period": "split"})
+    table["split"] = table["split"].astype(str)
+    table["split_type"] = PERIOD_LABEL
+    if kind == "pitch":
+        table = table.loc[table.season.ge(2020)].copy()
+        table["pitch_group"] = table.pitch_tag.astype("string").map({
+            "FA": "FA", "HC": "FA", "SI": "FA", "SL": "BR", "SW": "BR",
+            "CU": "BR", "CH": "OFF", "FS": "OFF",
+        }).fillna("OTHER")
+    if kind.startswith("team_"):
+        return table
+    return _normalize_team_col(table, "hitting_code" if kind == "hitter" else "pitching_code")
+
+
+def split_rows(source, split_type, kind):
+    if split_type != PERIOD_LABEL:
+        return source.loc[source.split_type.eq(split_type)].copy()
+    folder = DATA_DIR / "combined_splits" / kind / "split_period"
+    files = tuple((p, p.stat().st_mtime_ns) for p in sorted(folder.glob("season_*.level_*.parquet")))
+    return _period_table(kind, files).copy() if files else source.iloc[:0].copy()
 
 
 def render_combined_splits(kind):
@@ -25,10 +59,10 @@ def render_combined_splits(kind):
         if len(selected) < 2:
             st.info("Select at least two splits.")
             return
-        if {"Month", "Half"}.issubset(selected):
-            st.info("Choose Month or Half for the time split.")
-            return
         dims = [column for label, column in available.items() if label in selected]
+        if len(TIME_DIMENSIONS.intersection(dims)) > 1:
+            st.info(f"Choose one time split from Month, Half or {PERIOD_LABEL}.")
+            return
         folder = DATA_DIR / "combined_splits" / kind / "__".join(dims)
         paths = sorted(folder.glob("season_*.level_*.parquet"))
         if not paths:

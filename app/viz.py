@@ -7,11 +7,15 @@ import streamlit as st
 from matplotlib import colors
 
 from app.auth import _is_user_subscribed
+from app.combined_split_config import PERIOD_LABEL
 from app.config import DEFAULT_NO_FORMAT_COLS, PREVIEW_ROWS
 from app.filters import apply_column_filters
+from app.pitch_colors import pitch_color
+from app.player_card_layout import plot_display_label
 from app.table_layout import RAW_COUNT_COLUMNS, order_stat_columns
 
 _TABLE_COUNTER = 0
+_PITCH_TYPE_COLUMNS = ["Pitch Type", "Pitch type", "pitch_type", "pitch_type_name", "PitchType", "TaggedPitchType", "pitch_tag"]
 
 
 def _pick_first_col(df: pd.DataFrame, candidates: list[str]) -> str | None:
@@ -104,17 +108,7 @@ def _build_point_labels(
                 "Team Abbrev",
             ],
         )
-    pitch_col = _pick_first_col(
-        df,
-        [
-            "Pitch Type",
-            "pitch_type",
-            "pitch_type_name",
-            "PitchType",
-            "TaggedPitchType",
-            "pitch_tag",
-        ],
-    )
+    pitch_col = _pick_first_col(df, _PITCH_TYPE_COLUMNS)
     split_col = _pick_first_col(
         df,
         [
@@ -205,6 +199,7 @@ def _render_plot_controls(
         x_col = col1.selectbox(
             "X column",
             options=variables,
+            format_func=plot_display_label,
             index=variables.index(numeric_cols[0]) if numeric_cols else 0,
             key=f"{table_key}_plot_x",
         )
@@ -215,6 +210,7 @@ def _render_plot_controls(
         y_col = col2.selectbox(
             "Y column",
             options=y_options,
+            format_func=plot_display_label,
             index=y_default,
             key=f"{table_key}_plot_y",
         )
@@ -223,6 +219,7 @@ def _render_plot_controls(
         size_col = col3.selectbox(
             "Size",
             options=size_options,
+            format_func=plot_display_label,
             index=0,
             key=f"{table_key}_plot_size",
         )
@@ -230,6 +227,7 @@ def _render_plot_controls(
         color_col = col4.selectbox(
             "Color",
             options=color_options,
+            format_func=plot_display_label,
             index=0,
             key=f"{table_key}_plot_color",
         )
@@ -268,16 +266,18 @@ def _render_plot_controls(
             label_variables = list(dict.fromkeys(variable for _,variable in roles))
             include_variables = st.checkbox("Include selected plot variables",value=False,key=f"{table_key}_label_variables")
             if include_variables:
-                label_fields.extend(st.multiselect("Plot variables in labels",label_variables,default=label_variables,key=f"{table_key}_label_variable_fields"))
+                label_fields.extend(st.multiselect("Plot variables in labels", label_variables, default=label_variables,
+                                                   format_func=plot_display_label, key=f"{table_key}_label_variable_fields"))
             include_metadata = st.checkbox("Include customary metadata",value=True,key=f"{table_key}_label_metadata")
             if include_metadata:
                 candidates = ["Name","Player","Season","Team","Level","Pitch Type","Pitcher Hand","Opponent Hand",
-                              "Split","Split Type","Home / Away","Half","Month","Pitch Group","Date"]
+                              "Split","Split Type","Home / Away","Half","Month",PERIOD_LABEL,"Pitch Group","Date"]
                 metadata = [c for c in candidates if c in plot_df]
                 defaults = [c for c in ["Name","Player","Season","Team","Pitch Type"] if c in metadata]
                 requested = {c.lower() for c in (label_cols or [])}
                 defaults.extend(c for c in metadata if c.lower() in requested and c not in defaults)
-                label_fields.extend(st.multiselect("Metadata in labels",metadata,default=defaults,key=f"{table_key}_label_metadata_fields"))
+                label_fields.extend(st.multiselect("Metadata in labels", metadata, default=defaults,
+                                                   format_func=plot_display_label, key=f"{table_key}_label_metadata_fields"))
             label_fields = list(dict.fromkeys(label_fields))
         if plot_label_count is not None:
             st.caption(f"Labels up to {plot_label_count} points; all points remain plotted.")
@@ -348,12 +348,17 @@ def _render_plot_controls(
                     plot_df = plot_df.copy()
                     plot_df["__label"] = labels.where(label_mask, "")
 
+        pitch_colors = None
+        if color_arg in _PITCH_TYPE_COLUMNS and color_arg in discrete:
+            pitch_colors = {tag: pitch_color(tag) for tag in plot_df[color_arg].unique()}
         fig = px.scatter(
             plot_df,
+            labels={col: plot_display_label(col) for col in variables},
             x=x_col,
             y=y_col,
             size=size_arg,
             color=color_arg,
+            color_discrete_map=pitch_colors,
             text="__label" if show_labels and "__label" in plot_df.columns else None,
             hover_name="__label" if "__label" in plot_df.columns else None,
             color_continuous_scale=colorscale,
@@ -374,7 +379,7 @@ def _render_plot_controls(
                     ticks["label"] = ticks.label + " " + ticks.value.dt.year.astype(str)
                 getattr(fig, f"update_{axis}axes")(tickvals=ticks.value.tolist(),ticktext=ticks.label.tolist())
         if time_color_ticks is not None:
-            fig.update_coloraxes(colorbar=dict(title=color_col,tickvals=time_color_ticks[0],ticktext=time_color_ticks[1]))
+            fig.update_coloraxes(colorbar=dict(title=plot_display_label(color_col),tickvals=time_color_ticks[0],ticktext=time_color_ticks[1]))
         month_hover = {}
         for variable in [x_col,y_col]:
             if is_month_variable(df[variable],variable):
@@ -392,6 +397,8 @@ def _render_plot_controls(
             from app.plot_variables import add_plot_lines
             add_plot_lines(fig,plot_df,x_col,y_col,color_arg,color_arg in discrete,MONTH_ORDER)
         fig.update_traces(marker=dict(opacity=0.7, **({} if size_arg else {"size":7})))
+        if pitch_colors:
+            fig.update_traces(marker_line=dict(color="#e1eaf3", width=0.75))
         fig.update_layout(
             margin=dict(l=10, r=10, t=30, b=10),
             height=520,
@@ -514,6 +521,7 @@ def render_table(
             sort_col = st.selectbox(
                 "Sort by",
                 options=sort_options,
+                format_func=plot_display_label,
                 index=sort_index,
                 key=f"{table_key}_sort_col",
             )
@@ -564,7 +572,8 @@ def render_table(
             from app.official_hitting import render_official_table
             render_official_table(table, df_page_full, table_key + "_official", pitching=official_pitching_details, team=official_team_details)
         else:
-            st.dataframe(table, width="stretch", hide_index=True)
+            st.dataframe(table, width="stretch", hide_index=True,
+                         column_config={col: plot_display_label(col) for col in display_cols})
 
     max_elements = pd.get_option("styler.render.max_elements")
     total_cells = df_page_display.shape[0] * df_page_display.shape[1]

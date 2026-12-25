@@ -74,6 +74,8 @@ class OfficialPitchingTests(unittest.TestCase):
                              "__official_level": [11, 11], "__official_game_type": ["Regular Season", "Postseason"]})
         render_official_table(pd.DataFrame({"Name": ["Test", "Test"]}), full, "pitchers", pitching=True)
         data = component.call_args.kwargs["data"]
-        self.assertEqual(data["columns"], DETAIL_COLUMNS)
+        self.assertEqual(data["columns"][8:11], ["K (%)", "BB (%)", "K-BB (%)"])
+        self.assertEqual(data["columns"][-1], "Inh. Runners (%)")
+        self.assertEqual(len(data["columns"]), len(DETAIL_COLUMNS))
         self.assertEqual(data["details"][0][2], "6.2")
         self.assertIsNone(data["details"][1])

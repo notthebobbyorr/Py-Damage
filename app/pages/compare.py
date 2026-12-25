@@ -6,6 +6,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from app.config import RADAR_TEMPLATES
+from app.player_card_layout import plot_display_label
 from app.datasets import (
     damage_df,
     hitters_reg_df,
@@ -61,6 +62,9 @@ def _percentile_basis(
     if df.empty:
         return {}
     base = _filter_to_mlb(_filter_to_regular_season(df))
+    if values == "Raw":
+        workload = "PA" if player_type == "Hitter" else "TBF"
+        base = base.loc[base[workload].ge(150)]
     if base.empty:
         return {}
     out: dict[int, pd.DataFrame] = {}
@@ -74,7 +78,7 @@ def _percentile_basis(
 
 
 def _percentile_for_row(
-    row: pd.Series, pool: pd.DataFrame, template: list, reverse: bool
+    row: pd.Series, pool: pd.DataFrame, template: list, raw: bool
 ) -> list[tuple[str, float | None]]:
     """Return [(display_label, percentile_0_to_100 or None)] in template order."""
     results: list[tuple[str, float | None]] = []
@@ -90,9 +94,20 @@ def _percentile_for_row(
         if series.empty:
             results.append((label, None))
             continue
-        pct = float((series <= float(val)).mean() * 100.0)
-        if higher_is_worse:
-            pct = 100.0 - pct
+        if raw:
+            # Match Constant's treatment of ties and lower-is-better values.
+            # Give small samples a comparison without adding them to the pool.
+            tied = series.eq(val)
+            if tied.any():
+                ranks = series.rank(pct=True, ascending=not higher_is_worse)
+                pct = float(ranks.loc[tied].mul(100).round().clip(1, 100).iloc[0])
+            else:
+                better = series.gt(val) if higher_is_worse else series.lt(val)
+                pct = max(1, round(100 * better.mean()))
+        else:
+            pct = float((series <= float(val)).mean() * 100.0)
+            if higher_is_worse:
+                pct = 100.0 - pct
         results.append((label, pct))
     return results
 
@@ -171,6 +186,10 @@ def radar_compare():
         )
 
     df, id_col, name_col = _dataset_and_ids(player_type, values_mode)
+    raw = values_mode == "Raw"
+    if raw:
+        st.caption("Raw comparisons use the same 150+ PA or TBF pool as Constant percentiles. "
+                   "Smaller samples show where the value falls against that group.")
     if df.empty:
         st.info(f"No {player_type} data loaded.")
         return
@@ -228,7 +247,7 @@ def radar_compare():
         return
 
     fig = go.Figure()
-    spoke_labels = [label for _, label, _ in template]
+    spoke_labels = [plot_display_label(label) for _, label, _ in template]
     rendered_any = False
     for idx, (pid, season) in enumerate(selections):
         row = _row_for(df, id_col, pid, season)
@@ -237,7 +256,7 @@ def radar_compare():
         pool = pool_by_season.get(season)
         if pool is None or pool.empty:
             continue
-        pct_pairs = _percentile_for_row(row, pool, template, reverse=False)
+        pct_pairs = _percentile_for_row(row, pool, template, raw)
         spoke_values = [v if v is not None else 0.0 for _, v in pct_pairs]
         # Close the polygon by repeating the first point
         radial = spoke_values + [spoke_values[0]]
@@ -282,11 +301,12 @@ def radar_compare():
         pool = pool_by_season.get(season)
         if pool is None:
             continue
-        pcts = _percentile_for_row(row, pool, template, reverse=False)
+        pcts = _percentile_for_row(row, pool, template, raw)
         rec = {"Player": f"{name_map.get(pid, 'Unknown')} ({season})"}
         for label, val in pcts:
             rec[label] = round(val, 0) if val is not None else None
         table_rows.append(rec)
     if table_rows:
         pct_df = pd.DataFrame(table_rows).set_index("Player")
-        st.dataframe(pct_df, width="stretch")
+        st.dataframe(pct_df, width="stretch",
+                     column_config={col: plot_display_label(col) for col in pct_df})

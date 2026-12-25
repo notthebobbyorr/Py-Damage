@@ -10,6 +10,19 @@ from pipeline.build_hitter_pitch_splits import SOURCE_COLUMNS, build_splits
 
 
 class HitterPitchSplitTests(unittest.TestCase):
+    def test_pull_uses_all_bbe_and_hittable_takes_use_all_takes(self):
+        rows = self.pitches().to_dicts()
+        for index, angle in [(0, 20), (1, 0), (9, 12)]:
+            rows[index].update(is_in_play=True, bbe=1, launch_angle=angle, spray_angle_adj=-20)
+        rows[2]["decision_value"] = -1
+        rows[7]["decision_value"] = 1
+        league = build_splits(pl.DataFrame(rows), "league").filter(pl.col("level_id") == 1)
+        fa = league.filter(pl.col("pitch_group") == "FA").row(0, named=True)
+        breaking = league.filter(pl.col("pitch_group") == "BR").row(0, named=True)
+        self.assertAlmostEqual(fa["pull_FB_pct"], 100 / 3)
+        self.assertAlmostEqual(fa["LA_lte_0"], 100 / 3)
+        self.assertEqual(breaking["hittable_pitches_taken"], 50)
+
     def test_unassigned_team_pitches_remain_in_league_totals(self):
         pitch = self.pitches().with_columns(pl.lit(None, dtype=pl.String).alias("hitting_code"))
         self.assertTrue(build_splits(pitch, "team").is_empty())
@@ -71,6 +84,17 @@ class HitterPitchSplitTests(unittest.TestCase):
             pl.col("exit_velo", "launch_angle").cast(pl.Float64)
         )
 
+    def test_pitch_groups_share_one_competitive_cutoff_even_across_teams(self):
+        base = self.pitches().row(0, named=True)
+        rows = [dict(base, pa_id=i, bat_speed=74., description="swinging_strike") for i in range(10)]
+        rows[0].update(bat_speed=44., pi_pitch_group="SL", pi_pitch_type="SL", hitting_code="BBB")
+        pitch = pl.DataFrame(rows).with_columns(pl.col("exit_velo", "launch_angle").cast(pl.Float64))
+        for scope in ("hitter", "team", "league"):
+            breaking = build_splits(pitch, scope).filter(pl.col("pitch_group") == "BR")
+            self.assertEqual(breaking["pitches"].item(), 1)
+            self.assertIsNone(breaking["bat_speed"].item())
+            self.assertIsNone(breaking["fast_swing_pct"].item())
+
     def test_counts_include_unknown_in_denominator_and_whiffs_use_swings(self):
         result = build_splits(self.pitches())
         player = result.filter((pl.col("batter_mlbid") == 1) & (pl.col("level_id") == 1))
@@ -112,7 +136,7 @@ class HitterPitchSplitTests(unittest.TestCase):
         self.assertEqual(data["pitch_splits"][0][0][1], "1")
         self.assertIsNone(data["pitch_splits"][1])
         self.assertEqual(data["details"], [None, None])
-        self.assertEqual(data["split_columns"][:5], ["Pitch Type", "#", "%", "BBE", "HR"])
+        self.assertEqual(data["split_columns"][:5], ["Pitch Type", "Pitches", "Usage (%)", "BBE", "HR"])
 
     def test_home_runs_are_counted_in_the_correct_regular_season_pitch_group(self):
         pitch = self.pitches().with_columns(

@@ -30,7 +30,7 @@ if (-not (Test-Path $Python)) {
 
 Set-Location $RepoDir
 
-& $Python $Script 2>&1 | ForEach-Object {
+& $Python $Script --no-push 2>&1 | ForEach-Object {
     $line = "[{0}] {1}" -f (Get-Date -Format "HH:mm:ss"), $_
     Write-Host $line
     Add-Content -Path $LogFile -Value $line

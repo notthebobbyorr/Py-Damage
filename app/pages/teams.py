@@ -1,6 +1,8 @@
 from __future__ import annotations
+from app.combined_splits import SPLIT_TABS, split_rows
 from app.filters import apply_workload_maximum, maximum_workload_controls
 from app.filters import split_workload_controls, numeric_filter
+from app.season_data import baseball_ip
 
 import pandas as pd
 import streamlit as st
@@ -236,6 +238,7 @@ def _team_pitching_season():
         df = team_stuff.copy()
         df = numeric_filter(df,workload_column,minimum)
         df = apply_workload_maximum(df,'_team_pitching_season_workload')
+        df = df.assign(IP=baseball_ip((df.IP * 3).round()))
         df = df[df["level_id"].isin(level_map[level])]
         df = filter_by_values(df, "season", season)
         df = filter_by_game_type_group(df, game_type_group)
@@ -301,12 +304,7 @@ def _team_pitching_season():
         download_button(df, "team_pitching", "team_pitching_download")
 
 
-_TEAM_SPLIT_TABS = {
-    "vL / vR": "vs L/R",
-    "Home / Away": "Home/Away",
-    "1H / 2H": "1st Half/2nd Half",
-    "Monthly": "Monthly",
-}
+_TEAM_SPLIT_TABS = SPLIT_TABS
 
 
 def _team_hitting_splits():
@@ -318,9 +316,7 @@ def _team_hitting_splits():
     for idx, tab_name in enumerate(_TEAM_SPLIT_TABS.keys()):
         with tabs[idx]:
             split_type = _TEAM_SPLIT_TABS[tab_name]
-            split_df = team_hitter_splits_df[
-                team_hitter_splits_df["split_type"] == split_type
-            ].copy()
+            split_df = split_rows(team_hitter_splits_df, split_type, "team_hitter")
             if split_df.empty:
                 st.info(f"No data for {tab_name}.")
                 continue
@@ -459,9 +455,7 @@ def _team_pitching_splits():
     for idx, tab_name in enumerate(_TEAM_SPLIT_TABS.keys()):
         with tabs[idx]:
             split_type = _TEAM_SPLIT_TABS[tab_name]
-            split_df = team_pitcher_splits_df[
-                team_pitcher_splits_df["split_type"] == split_type
-            ].copy()
+            split_df = split_rows(team_pitcher_splits_df, split_type, "team_pitcher")
             if split_df.empty:
                 st.info(f"No data for {tab_name}.")
                 continue

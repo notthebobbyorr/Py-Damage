@@ -14,6 +14,10 @@ from app.auth import (
     _is_user_subscribed,
 )
 from app.config import ANNUAL_PAYMENT_LINK, MONTHLY_PAYMENT_LINK, PREVIEW_ROWS
+from app.refresh import refresh_if_changed
+
+refresh_if_changed()
+
 from app.pages.compare import radar_compare
 from app.pages.glossary import glossary_hitting, glossary_pitching
 from app.pages.hitters import (
@@ -254,6 +258,19 @@ pages = {
     ],
 }
 
-pg = st.navigation(pages)
+if is_subscribed:
+    from app.pages.player_card import player_card, player_search
+
+    card = st.Page(player_card, title="Player Card", url_path="player-card")
+    pg = st.navigation({**pages, "Players": [card]}, position="hidden")
+    with st.sidebar:
+        for section, links in pages.items():
+            st.caption(section)
+            for link in links:
+                st.page_link(link)
+            if section == "Home":
+                player_search(card)
+else:
+    pg = st.navigation(pages)
 _viz._TABLE_COUNTER = 0
 pg.run()

@@ -8,6 +8,7 @@ import polars as pl
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline.data_aggregate import _add_game_type_group, _normalize_team_codes, bat_tracking_expressions
+from pipeline.tracking_metrics import competitive_tracking
 
 SOURCES = ["miss_distance", "bat_speed", "swing_length", "swing_path_tilt", "attack_angle", "attack_direction",
            "intercept_ball_minus_batter_pos_x_inches", "intercept_ball_minus_batter_pos_y_inches"]
@@ -33,9 +34,10 @@ def main():
     for path in args.input:
         scan = pl.scan_parquet(path)
         schema = scan.collect_schema()
-        columns = [c for c in KEYS + ["game_type", "hitting_code"] + SOURCES if c in schema]
+        columns = [c for c in KEYS + ["game_type", "hitting_code", "batter_mlbid", "swing", "description",
+                                     "pitch_outcome", "exit_velo", "bbe"] + SOURCES if c in schema]
         for season in sorted(scan.select("season").unique().collect()["season"].to_list()):
-            pitch = _add_game_type_group(scan.filter(pl.col("season") == season).select(columns).collect())
+            pitch = competitive_tracking(_add_game_type_group(scan.filter(pl.col("season") == season).select(columns).collect()))
             team_pitch = _normalize_team_codes(pitch, "hitting_code").filter(
                 pl.col("hitting_code").is_not_null() & ~pl.col("hitting_code").str.contains(r"^\d+$")
             )

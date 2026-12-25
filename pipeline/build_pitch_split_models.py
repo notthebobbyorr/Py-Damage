@@ -18,6 +18,7 @@ from pipeline.build_p_swstr_sources import WHIFF_BASE_NUM_FEATURES, WHIFF_CAT_FE
 from pipeline.combined_execution import calibrate_means
 from pipeline.data_aggregate import _add_game_type_group, _tag_pitch
 from pipeline.pitch_split_games import apply_game_classifications, verified_games
+from pipeline.split_paths import split_target
 
 OUT = ROOT / "data/output"
 KEYS = ["pitcher_mlbid", "pitcher_hand", "season", "level_id", "game_type_group"]
@@ -30,11 +31,11 @@ SUMS = [f"{metric}_{stat}" for metric in METRICS.values() for stat in ("sum", "n
 
 def game_scores(raw, scored, models):
     """Reduce to sums and counts per game, pitch type, and opponent hand."""
-    dims = ["split_location", "split_half", "split_month"]
+    dims = ["split_location", "split_half", "split_month", "split_period"]
     execution_keys = GAME_KEYS + ["throws"]
     meta = raw.select(execution_keys + ["pitcher_hand", *dims]).unique().with_columns(
         pl.lit(True).alias("matched_game"))
-    keys = GAME_KEYS + ["pitcher_hand", *SPLITS, "pitch_tag"]
+    keys = GAME_KEYS + ["pitcher_hand", "split_hand", *dims, "pitch_tag"]
     features = WHIFF_BASE_NUM_FEATURES + WHIFF_CAT_FEATURES
     eligible = raw.filter(pl.col("pitcher_role").is_in(["SP", "RP"]))
     in_play = eligible.filter(pl.col("is_in_play").fill_null(False))
@@ -118,6 +119,7 @@ def main():
     parser.add_argument("--input", type=Path, nargs="+", required=True, help="One raw pitch file per season")
     parser.add_argument("--scored", type=Path, nargs="*", default=[], help="Existing single-season V13 scores")
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--period-only", action="store_true", help="Only update the August 1 partitions")
     args = parser.parse_args()
     scans = [pl.scan_parquet(path) for path in args.input]
     seasons = [scan.select("season").unique().collect().item() for scan in scans]
@@ -150,17 +152,19 @@ def main():
             raw = add_dimensions(_tag_pitch(scan.select(columns).collect()), False)
             scores = game_scores(raw, scored, models)
             single = _add_game_type_group(scores)
-            combined = _add_game_type_group(apply_game_classifications(scores.lazy(), verified)
-                                            .filter(pl.col("game_type") == "R").collect())
-            for dim, label in SPLITS.items():
+            classified = _add_game_type_group(apply_game_classifications(scores.lazy(), verified).collect())
+            combined = classified.filter(pl.col("game_type") == "R")
+            for dim, label in ({} if args.period_only else SPLITS).items():
                 for kind, frame in aggregate(single, [dim], calibration).items():
                     if dim == "split_hand":
                         frame = frame.with_columns((pl.lit("vs ") + pl.col(dim)).alias(dim))
                     standard[kind].append(frame.rename({dim: "split"}).with_columns(
                         pl.lit(label).alias("split_type")))
             counts = {"pitch": 0, "pitcher": 0}
-            for dims in dimension_sets(False):
-                for kind, frame in aggregate(combined, dims, calibration).items():
+            for dims in [["split_period"], *dimension_sets(False)]:
+                if args.period_only and "split_period" not in dims:
+                    continue
+                for kind, frame in aggregate(classified if len(dims) == 1 else combined, dims, calibration).items():
                     folder = OUT / "combined_splits" / kind / "__".join(dims)
                     for partition in folder.glob(f"season_{year}.level_*.parquet"):
                         level = int(partition.stem.split("level_")[-1])
@@ -169,8 +173,10 @@ def main():
             print(f"{year}: combined rows with execution grades {counts}", flush=True)
 
         for kind, stem in [("pitch", "pitch_types_splits"), ("pitcher", "pitcher_splits")]:
+            if args.period_only:
+                continue
             scores = pl.concat(standard[kind])
-            path = OUT / f"{stem}.parquet"
+            path = split_target(OUT / f"{stem}.parquet")
             print(f"{path.name}: non-null {list(METRICS)} = "
                   f"{stage(path, scores, ['split_type', 'split'], stage_dir)}", flush=True)
             for year in seasons:

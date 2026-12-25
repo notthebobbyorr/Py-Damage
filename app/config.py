@@ -384,7 +384,7 @@ RADAR_TEMPLATES: dict[str, dict[str, dict[str, list[tuple[str, str, bool]]]]] = 
                 ("rel_z", "Vertical Release", False),
                 ("rel_x", "Horizontal Release", False),
                 ("ext", "Extension", False),
-                ("inf_arm_angle", "Arm Angle", False),
+                ("inf_arm_angle", "Inferred Arm Angle", False),
             ],
             "ar": [
                 ("stuff", "Pitch Grade", False),
@@ -396,14 +396,14 @@ RADAR_TEMPLATES: dict[str, dict[str, dict[str, list[tuple[str, str, bool]]]]] = 
                 ("rel_z_reg", "Vertical Release", False),
                 ("rel_x_reg", "Horizontal Release", False),
                 ("ext_reg", "Extension", False),
-                ("inf_arm_angle", "Arm Angle", False),
+                ("inf_arm_angle", "Inferred Arm Angle", False),
             ],
         },
         "Over the Plate": {
             "primary": [
                 ("SwStr", "SwStr", False),
                 ("Swing_pct", "Swing", False),
-                ("Zone", "Zone", False),
+                ("Zone", "Zone (%)", False),
                 ("Ball_pct", "Ball", True),
                 ("Z_Contact", "Z-Contact", True),
                 ("Chase", "Chase", False),
@@ -412,7 +412,7 @@ RADAR_TEMPLATES: dict[str, dict[str, dict[str, list[tuple[str, str, bool]]]]] = 
             "ar": [
                 ("SwStr_reg", "SwStr", False),
                 ("Swing_pct", "Swing", False),
-                ("Zone", "Zone", False),
+                ("Zone", "Zone (%)", False),
                 ("Ball_pct_reg", "Ball", True),
                 ("Z_Contact_reg", "Z-Contact", True),
                 ("Chase_reg", "Chase", False),
