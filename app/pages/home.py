@@ -6,7 +6,7 @@ import streamlit as st
 
 FEATURE_TIMELINE: list[dict[str, str]] = [
     {
-        "date": "2026-12-23",
+        "date": "2026-12-25",
         "title": "Player cards, season splits, radar charts and Savant bat tracking",
         "page": "Sidebar → Player search · Compare · Percentiles",
         "description": (
