@@ -13,8 +13,8 @@ _STYLES = """
 <style>
 .card-ranks {
     --mid: #838da0;
-    --good: #098349;
-    --bad: #cc333c;
+    --good: #009d52;
+    --bad: #e32e3c;
     --paper: #fff;
     --heading: #f0f2f6;
     --ink: #31333f;
@@ -26,27 +26,27 @@ _STYLES = """
     font-variant-numeric: tabular-nums;
 }
 .card-ranks.dark {
-    --good: #43d78e;
-    --bad: #ff676e;
+    --good: #26e58b;
+    --bad: #ff505d;
     --paper: #0e1117;
     --heading: #262730;
     --ink: #fafafa;
 }
 .card-ranks table { table-layout: fixed; width: 100%; border-collapse: separate;
-    border-spacing: 0; color: inherit; font-size: 0.82rem; margin: 0; }
+    border-spacing: 0; color: inherit; font-size: 0.92rem; font-weight: 600; margin: 0; }
 .card-ranks :is(td, th) { padding: 6px 2px; text-align: center; border: 0;
     border-bottom: 1px solid var(--rule); vertical-align: middle; }
 .card-ranks th:first-child { text-align: left; padding-left: 8px; width: 28%;
-    overflow-wrap: anywhere; font-weight: 500; }
-.card-ranks thead th { color: var(--ink); background: var(--heading); font-size: 0.76rem; }
+    overflow-wrap: anywhere; font-weight: 600; }
+.card-ranks thead th { color: var(--ink); background: var(--heading); font-size: 0.87rem; font-weight: 700; }
 .card-ranks thead th:nth-child(2) { width: 19%; }
 .card-ranks thead .selected { box-shadow: inset 0 -2px currentColor; }
-.card-ranks .selected { font-weight: 700; }
+.card-ranks .selected { font-weight: 750; }
 .card-ranks tbody .group th { color: var(--ink); background: var(--heading);
-    font-size: 0.75rem; font-weight: 650; padding: 4px 8px; }
+    font-size: 0.84rem; font-weight: 700; padding: 4px 8px; }
 .card-ranks .tint { background: color-mix(in srgb, var(--tone) var(--shade), transparent); }
 .card-ranks .scale { width: 29%; }
-.card-ranks .scale span { display: flex; justify-content: space-between; font-size: 0.66rem; }
+.card-ranks .scale span { display: flex; justify-content: space-between; font-size: 0.76rem; }
 .card-ranks .prior { opacity: 0.76; }
 .card-ranks .track { position: relative; margin: 0 8px; height: 2px; background: var(--rule); }
 .card-ranks .track::after { content: ""; position: absolute; left: 50%; top: -4px;
@@ -76,7 +76,7 @@ def _tone(rank):
     strength = sqrt(abs(rank - 50) / 50)
     end = "good" if rank > 50 else "bad"
     return (f"--tone:color-mix(in srgb,var(--{end}) {round(100 * strength)}%,var(--mid));"
-            f"--shade:{round(9 + 29 * strength)}%")
+            f"--shade:{round(10 + 35 * strength)}%")
 
 
 def _grid_cell(rank, selected):
@@ -108,8 +108,8 @@ def rank_panel_html(stats, ranks, selected, paired, dark=False, grouped=False):
         values.update(zip(("AVG", "OBP", "SLG"), values["AVG/OBP/SLG"].split("/")))
     seasons = ranks.loc[ranks.level_id.eq(level)].drop(columns="level_id").set_index("season").sort_index()
     if paired:
-        columns = (f'<th>{year - 1}</th><th class="scale"><span>0 <b>50</b> 100</span></th>'
-                   f'<th class="selected">{year}</th>')
+        columns = (f'<th>○ {year - 1}</th><th class="scale"><span>0 <b>50</b> 100</span></th>'
+                   f'<th class="selected">● {year}</th>')
     else:
         start = max(0, min(seasons.index.get_loc(year) - 2, len(seasons) - 4))
         years = seasons.index[start:start + 4]

@@ -3,7 +3,7 @@ import numpy as np
 import plotly.graph_objects as go
 from PIL import Image
 
-from app.pitch_colors import PITCH_COLORS, pitch_code
+from app.pitch_colors import FAMILY_COLORS, PITCH_COLORS, pitch_code
 from app.player_card_layout import plot_display_label
 from app.player_events import CONTACT_RATES, PITCH_FAMILIES, PITCH_RATES, ZONE_EVENTS, smoothed_grid
 
@@ -12,6 +12,7 @@ INK = "#e1eaf3"
 LINES = "rgba(218,235,246,0.58)"
 SCALE = ["#4280cf", "#44bbcd", "#ffe798", "#ff925c", "#ed4658"]
 POINT_COLORS = ["Statistic", "Pitch family", "Pitch type", "Pitcher handedness", "Outcome"]
+HAND_COLORS = {"LHP": "#61e2db", "RHP": "#ff9952", "LHB": "#61e2db", "RHB": "#ff9952"}
 EVENT_SHARE_LABEL = "(%) of All Events"
 EVENT_RATE_LABEL = "(%) of Nearby Plays"
 PLAY_SHARE_LABEL = "(%) of Eligible Plays"
@@ -26,13 +27,13 @@ def point_splits(sample, color_by):
     # Assign colors before filtering so the same category keeps its color across panels.
     if color_by == "Pitch family":
         families = {tag: family for family, tags in PITCH_FAMILIES.items() for tag in tags}
-        groups = sample.pitch_tag.map(families)
-        colors = {"Fastballs": "#57acff", "Breaking balls": "#ff9952", "Offspeed": "#79df84"}
+        groups = sample.pitch_tag.astype(object).map(families)
+        colors = FAMILY_COLORS
     elif color_by == "Pitch type":
         groups, colors = sample.pitch_tag.astype(object).map(pitch_code), PITCH_COLORS
     elif color_by == "Pitcher handedness":
         groups = sample.pitcher_hand.map({"L": "LHP", "R": "RHP"})
-        colors = {"LHP": "#61e2db", "RHP": "#ff9952"}
+        colors = {label: HAND_COLORS[label] for label in ("LHP", "RHP")}
     else:
         groups = sample.pitch_outcome.replace({
             "B": "Ball", "S": "Called strike", "F": "Foul", "OUT": "Out", "RBOE": "Error",
@@ -45,6 +46,18 @@ def point_splits(sample, color_by):
         subset = sample.loc[groups.eq(name)]
         if not subset.empty:
             yield name, color, subset
+
+
+def rolling_points(values, unit, compare, window):
+    """Trim opening windows only after fixing each line's calendar and x coordinates."""
+    if unit == "Games":
+        return list(range(window, len(values) + 1)), values.iloc[window - 1:]
+    if values.empty:
+        return values.index, values
+    days = (values.index - values.index[0]).days + 1
+    start = days.searchsorted(window)
+    x = days if compare == "Seasons" else values.index
+    return x[start:], values.iloc[start:]
 
 
 def stat_decimals(metric):

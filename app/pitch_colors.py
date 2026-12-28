@@ -13,6 +13,11 @@ PITCH_COLORS = {
     "Other": "#000000",
 }
 
+FAMILY_COLORS = {
+    "Fastball": PITCH_COLORS["FA"], "Sinker": PITCH_COLORS["SI"],
+    "Breaking": PITCH_COLORS["CU"], "Offspeed": PITCH_COLORS["CH"],
+}
+
 _ALIASES = {
     "FF": "FA", "FASTBALL": "FA", "FOUR-SEAM FASTBALL": "FA", "4-SEAM FASTBALL": "FA",
     "SINKER": "SI", "FC": "HC", "CUTTER": "HC", "SLIDER": "SL", "ST": "SW",

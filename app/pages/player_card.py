@@ -12,19 +12,21 @@ from app.aggregates import HITTER_SPEC, PITCHER_SPEC, PITCH_TYPE_SPEC
 from app.config import LEVEL_LABELS, POSITION_FILTER_COLS
 from app.season_data import baseball_ip, season_data, snapshot_version
 from app.rolling_metrics import (
-    BAT_METRICS, MEASURES, TRACKING, add_rolling_data, full_season_tracking, rolling_options, verified_levels,
+    BAT_METRICS, TRACKING, add_rolling_data, family_games, full_season_tracking, hand_logs, rolling_options,
+    verified_levels,
 )
 from app.datasets import damage_df, get_card_gamelogs, pitcher_df, pitch_types
 from app.hitter_pitch_splits import COLUMNS, GROUPS, load_hitter_pitch_splits
 from app.pages.hitters import _HITTER_PCT_COLS, _HITTER_PCT_REVERSE, _hitter_constant_pct
 from app.pages.pitchers import _PITCHER_PCT_COLS, _pitcher_constant_pct
 from app.pages.pitches import _PITCH_PCT_COLS, _pitch_constant_pct
-from app.pitch_colors import pitch_color
+from app.pitch_colors import FAMILY_COLORS, pitch_color
 from app.player_card_layout import event_rate_label, ordered_stats, plot_display_label, plot_stat_label, stat_group
 from app.player_card_ranks import rank_panel_html
 from app.player_event_charts import (
-    EVENT_RATE_LABEL, EVENT_SHARE_LABEL, PLAY_SHARE_LABEL,
-    POINT_COLORS, chart_bounds, match_heatmap_scales, point_splits, shade_heatmap, spatial_chart, stat_decimals,
+    EVENT_RATE_LABEL, EVENT_SHARE_LABEL, HAND_COLORS, PLAY_SHARE_LABEL,
+    POINT_COLORS, match_heatmap_scales, point_splits, rolling_points, shade_heatmap, spatial_chart,
+    stat_decimals,
 )
 from app.player_events import (
     BALL_TYPES, CONTACT, CONTACT_RATES, COUNTS, COUNT_GROUPS, EVENT_DIR, PITCH_FAMILIES, ZONE_AVERAGES, ZONE_EVENTS,
@@ -32,7 +34,7 @@ from app.player_events import (
     field_orientation, filter_events, hitter_pitch_games, metric_values, player_events, plot_sample, season_ev90,
 )
 from app.player_card import (
-    COUNT_STATS, SEASON_KEYS, career_rows, official_ranks, pitch_type_games, player_options, player_rows,
+    COUNT_STATS, SEASON_KEYS, career_rows, hand_games, official_ranks, pitch_type_games, player_options, player_rows,
     rolling_display_label, rolling_label, rolling_lines, savant_tables, season_totals,
 )
 from app.utils import _hitter_display_map, _pitch_display_map, _pitcher_display_map, rank_for_display
@@ -74,8 +76,7 @@ def _header(role, pid, name, latest):
     else:
         info.append("Throws " + str(latest.pitcher_hand if pd.notna(latest.pitcher_hand) else "—"))
     with st.container(border=True):
-        st.caption(f"{role.upper()}  ·  {latest.season} {LEVEL_LABELS[latest.level_id]}  ·  MLB ID {pid}")
-        st.header(name, anchor=False)
+        st.header(name, anchor=False, help=f"{role} · {latest.season} {LEVEL_LABELS[latest.level_id]} · MLB ID {pid}")
         st.markdown("  ·  ".join([f"**{team or 'Team —'}**", *info]))
 
 
@@ -87,6 +88,13 @@ def _official_tables(hitter):
         return data, data
     data = data.reset_index().drop(columns="player_name", errors="ignore")
     return data, official_ranks(data, hitter)
+
+
+def _card_table(table, counts=()):
+    # Styler supplies display strings to the grid. Keep whole counts and fractional career averages.
+    formats = {col: (lambda n: f"{n:.1f}".removesuffix(".0")) if col in counts else f"{{:.{stat_decimals(col)}f}}"
+               for col in table.select_dtypes(include="floating")}
+    return table.style.format(formats, na_rep="—").set_properties(**{"font-weight": "600"})
 
 
 def _stat_columns(table, counts=()):
@@ -246,12 +254,12 @@ def _season_comparison(stats, ranks, summary, show_minors, player_key, grouped):
         column["label"] = plot_display_label(label)
         if grouped:
             column["help"] = stat_group(label)
-    config["Season"] = st.column_config.TextColumn(pinned=True, width=150 if show_minors else 135)
+    config["Season"] = st.column_config.TextColumn(pinned=True, width=150 if show_minors else 135,
+                                                    help="Select a season row to update the percentile ranks.")
     left.subheader("Season stats", anchor=False)
-    left.dataframe(view, hide_index=True, column_config=config, width="stretch", placeholder="—",
+    left.dataframe(_card_table(view, counts), hide_index=True, column_config=config, width="stretch", placeholder="—",
                    height=min(540, 36 + 35 * len(view) + 12), key=table_key,
                    on_select=select_row, selection_mode="single-row")
-    left.caption("Select a season row to update the percentile ranks.")
     with right:
         st.subheader("Percentile ranks", anchor=False)
         with st.container(horizontal=True, vertical_alignment="center"):
@@ -261,8 +269,6 @@ def _season_comparison(stats, ranks, summary, show_minors, player_key, grouped):
             mode = st.radio("Rank display", ["Season grid", "Paired dots"], horizontal=True,
                             key="card_rank_display", label_visibility="collapsed", width="content")
         paired = mode == "Paired dots"
-        if paired:
-            st.caption(f"○ {selected[0] - 1}  ·  ● {selected[0]}  ·  Higher ranks are better")
         st.html(rank_panel_html(stats, ranks, selected, paired, dark=st.context.theme.type == "dark",
                                 grouped=grouped))
 
@@ -285,19 +291,12 @@ def _season_panel(rows, pid, hitter):
         options = rows.groupby(column, observed=True).pitches.sum().sort_values(ascending=False).index.tolist()
         pitch = st.selectbox("Pitch type", options, format_func=GROUPS.get if hitter else str,
                              key=f"card_split_{pid}_{hitter}")
-        if hitter:
-            st.caption("Full seasons only. PA counts appearances that included this pitch group. "
-                       "Choose Compare by → Pitch types in Rolling to compare individual pitches.")
-        else:
-            st.caption("Pitcher splits start in 2020. Each rolling chart has its own pitch selection.")
     if selection == "Savant":
         data = season_data(snapshot_version())
         if data.empty:
             st.info("No Savant seasons have been prepared.")
             return show_minors
         stats, ranks, summary = savant_tables(data, pid, hitter)
-        if not hitter:
-            st.caption("Contact and swing metrics describe opposing hitters. Arm angle is the pitcher’s.")
     else:
         stats, ranks, summary = _season_tables(rows, pid, hitter, selection == "MLB official", pitch)
     if stats.empty or (not show_minors and not stats.level_id.eq(1).any()):
@@ -305,29 +304,6 @@ def _season_panel(rows, pid, hitter):
         return show_minors
     _season_comparison(stats, ranks, summary, show_minors, f"{pid}_{hitter}",
                        grouped=selection in ("Skills", "Pitch Type Splits"))
-    floor = "pitches of the selected type" if pitch else ("PA" if hitter else "TBF")
-    st.caption(f"Regular season · Ranks compare players with 150+ {floor} in the same season and level. "
-               "Dashes indicate unavailable data or an unqualified season.")
-    if selection in ("Skills", "Savant"):
-        st.caption("MLB season totals use official PA, TBF, IP and HR where available. "
-                   "BBE uses Savant where published. MiLB skills and tracking use tracked games.")
-    if selection == "Savant":
-        st.caption("MLB season figures use [Baseball Savant](https://baseballsavant.mlb.com/leaderboard/custom) "
-                   "where available. Bat speed uses competitive swings. Career rates are estimates pooled "
-                   "from season data.")
-        role = "hitter" if hitter else "pitcher"
-        fallback = data.loc[data.role.eq(role) & data.player_id.eq(pid) & data.local_fields.ne("")]
-        for fields, group in fallback.groupby("local_fields", observed=True):
-            years = ", ".join(group.season.astype(str))
-            labels = ", ".join(plot_display_label(field) for field in
-                               fields.replace("bbe", "BBE").replace("PA", floor).split(", "))
-            st.caption(f"Calculated locally for MLB ({years}) · {labels}")
-        st.caption("Hard Hit ≥ 95 mph · Fast Swing ≥ 75 mph.")
-    if not summary.empty:
-        years = stats.loc[stats.level_id.eq(1), "season"]
-        st.caption(f"Career rows cover the displayed MLB seasons ({years.min()}–{years.max()}). "
-                   "Totals pool available opportunities. Averages give each season with data equal weight. "
-                   "A dash marks a statistic that cannot be reconstructed.")
     return show_minors
 
 
@@ -346,9 +322,7 @@ def _season_checklist(years, key):
                 st.session_state[widget] = select_all
             if boxes[i % 2].checkbox(str(year), value=initial and i == 0, key=widget):
                 selected.append(year)
-    if selected:
-        st.caption("Seasons · " + ", ".join(map(str, reversed(selected))))
-    else:
+    if not selected:
         st.info("Select at least one season for this plot.")
     return selected, period_col
 
@@ -390,9 +364,15 @@ def _period_subset(games, key, years, period_col):
 
 
 def _trend(games, spec, key, number, pitch_games, pid):
-    compare = st.radio("Compare by", ["Statistics", "Seasons", "Pitch types"], horizontal=True,
+    hitter = spec is HITTER_SPEC
+    hand_mode = "Pitcher handedness" if hitter else "Batter handedness"
+    sides = ["LHP", "RHP"] if hitter else ["LHB", "RHB"]
+    compare = st.radio("Compare by", ["Statistics", "Seasons", "Pitch types", hand_mode], horizontal=True,
                        key=key + "_compare")
-    st.caption("Game logs since 2020 · Windows expand until full. Totals cover the selected period.")
+    hand = "All"
+    if compare != hand_mode:
+        hand = st.selectbox("vs. pitcher" if hitter else "vs. batter", ["All", *sides], key=key + "_hand")
+    split = compare == hand_mode or hand != "All"
     tag = "All pitches"
     if compare != "Pitch types" and not pitch_games.empty:
         tags = sorted(pitch_games.pitch_tag.dropna().unique())
@@ -400,8 +380,6 @@ def _trend(games, spec, key, number, pitch_games, pid):
         if tag != "All pitches":
             spec = PITCH_TYPE_SPEC
             key += "_by_pitch"
-    if compare == "Seasons":
-        st.caption("Check multiple seasons to compare them from the first selected game in each year.")
     if games.level_id.nunique() > 1:
         level = st.selectbox("Level", sorted(games.level_id.unique()), format_func=LEVEL_LABELS.get,
                              key=key + "_level")
@@ -415,37 +393,68 @@ def _trend(games, spec, key, number, pitch_games, pid):
         st.info("Choose a complete date range containing at least one game.")
         return
     tags = []
-    source = selected
-    if tag != "All pitches":
+    hand_groups = None
+    if split:
+        try:
+            totals, pitch_games = hand_logs(selected, hitter, pid, level)
+        except FileNotFoundError:
+            st.info("Handedness splits are unavailable for one or more selected seasons.")
+            return
+        if compare == hand_mode:
+            hand_groups = {side: hand_games(selected, totals, pitch_games, side, spec, tag) for side in sides}
+        else:
+            selected = hand_games(selected, totals, pitch_games, hand, spec)
+            pitch_games = pitch_games.loc[pitch_games.hand.eq(hand[0])]
+    source = pd.concat(hand_groups.values(), ignore_index=True) if hand_groups else selected
+    if tag != "All pitches" and not hand_groups:
         source = pitch_games[pitch_games.game_pk.isin(selected.game_pk) & pitch_games.pitch_tag.eq(tag)]
     if compare == "Pitch types":
-        if spec is HITTER_SPEC:
+        if hitter and not split:
             try:
                 pitch_games = hitter_pitch_games(pid, level, selected.season.unique())
             except FileNotFoundError as exc:
                 st.info(f"Missing pitch logs for this selection · {exc}")
                 return
-            st.caption("PA counts plate appearances that included each pitch type. K and BB use the final pitch.")
-        else:
+        if not hitter:
             spec = PITCH_TYPE_SPEC
         if pitch_games.empty:
             st.info("No pitch logs available for this player.")
             return
         source = pitch_games[pitch_games.game_pk.isin(selected.game_pk)]
-        available = source.groupby("pitch_tag", observed=True).pitches.sum().sort_values(ascending=False).index.tolist()
-        if not available:
-            st.info("No pitch types available in the selected games.")
-            return
-        tags = st.multiselect("Pitch types", available, default=available[:2], key=key + "_tags")
-    hitter = spec is HITTER_SPEC
+    if source.empty or (split and not source.pitches.gt(0).any()):
+        st.info("No matching pitches for this selection.")
+        return
     by_pitch = compare == "Pitch types" or tag != "All pitches"
-    try:
-        source = add_rolling_data(source, "hitter" if hitter else "pitcher", pid, level,
-                                  selected.season.unique(), by_pitch)
-    except FileNotFoundError as exc:
-        st.info(f"Additional rolling metrics unavailable · {exc}")
-    if not by_pitch:
-        selected = source
+    if not split:
+        try:
+            source = add_rolling_data(source, "hitter" if hitter else "pitcher", pid, level,
+                                      selected.season.unique(), by_pitch)
+        except FileNotFoundError as exc:
+            st.info(f"Additional rolling metrics unavailable · {exc}")
+        if not by_pitch:
+            selected = source
+    families = False
+    if compare == "Pitch types":
+        families = st.toggle("Group by pitch family", key=key + "_families",
+                             help="Fastball includes hard cutters. Sinker includes splinkers. "
+                                  "Breaking includes sliders, sweepers and curves. "
+                                  "Offspeed includes changeups, splitters and screwballs.")
+        if families:
+            try:
+                source = family_games(source, hitter, pid, level, selected.season.unique(),
+                                      hand[0] if split else "All")
+            except FileNotFoundError:
+                st.info("Pitch family data is unavailable for one or more selected seasons.")
+                return
+            present = set(source.pitch_tag)
+            available = [name for name in GROUPS.values() if name in present]
+            if not available:
+                st.info("No classified pitch families in the selected games.")
+                return
+            tags = st.multiselect("Pitch families", available, default=available, key=key + "_family_tags")
+        else:
+            available = source.groupby("pitch_tag", observed=True).pitches.sum().sort_values(ascending=False).index.tolist()
+            tags = st.multiselect("Pitch types", available, default=available[:2], key=key + "_tags")
     metrics = rolling_options(source, spec, hitter, by_pitch)
     default = ("Damage/BBE (%)" if spec is HITTER_SPEC else "SwStr (%)") if number == 1 else "K%"
     if default not in metrics:
@@ -462,72 +471,53 @@ def _trend(games, spec, key, number, pitch_games, pid):
     if any(metric in spec.count_cols for metric in chosen):
         event_share = st.radio("Count measure", ["Count", "Event Share (%)"], horizontal=True,
                                key=key + "_count_measure") == "Event Share (%)"
-        if event_share:
-            st.caption("Each window shows its share of that line’s selected-period total. "
-                       "The table keeps the counts. Rates and averages are unchanged.")
     left, right = st.columns(2)
     window = left.number_input("Window", 1, 365, 15 if spec is HITTER_SPEC else 5, key=key + "_window")
     unit = right.selectbox("Unit", ["Games", "Days"], key=key + "_unit")
     if not chosen or (compare == "Pitch types" and not tags):
-        st.info("Choose at least one statistic." if not chosen else "Choose at least one pitch type.")
+        item = "statistic" if not chosen else "pitch family" if families else "pitch type"
+        st.info(f"Choose at least one {item}.")
         return
-    if len(chosen) > 1:
-        st.caption("All lines share one scale. Click a legend item to hide or show its line.")
-    if "Usage (%)" in chosen:
-        st.caption("Usage is the share of all pitches in the window, including pitch types hidden from the chart.")
-    if "SEAGER" in chosen:
-        st.caption("SEAGER = Selectivity (%) − Hittable Pitches Taken (%), in percentage points.")
     season_tracking = None
-    if BAT_METRICS.intersection(chosen):
-        st.caption("Competitive swings are selected per hitter and season before filtering. "
-                   "Fast swings are 75+ mph. Short windows and pitch splits use local tracking.")
-        if level == 1 and not by_pitch and TRACKING.intersection(chosen):
-            season_tracking = full_season_tracking(season_data(snapshot_version()), games, selected,
-                                                   "hitter" if hitter else "pitcher", pid)
-            if not season_tracking.empty:
-                st.caption("Complete MLB seasons use published Savant values where available.")
-    elif any(m in MEASURES for m in chosen):
-        st.caption("Gaps indicate missing measurements or no opportunities.")
-    if not hitter:
-        st.caption("Batting and swing metrics describe opposing hitters. Arm angle is the pitcher’s.")
-    if tag != "All pitches":
+    if level == 1 and not split and not by_pitch and BAT_METRICS.intersection(chosen) and TRACKING.intersection(chosen):
+        season_tracking = full_season_tracking(season_data(snapshot_version()), games, selected,
+                                               "hitter" if hitter else "pitcher", pid)
+    if tag != "All pitches" and not hand_groups:
         selected = pitch_type_games(selected, source, tag, spec)
         if selected.empty:
             st.info("No pitches of this type in the selected games.")
             return
     lines, summary = rolling_lines(selected, spec, chosen, window, unit, compare, source, tags,
-                                   event_share=event_share, season_tracking=season_tracking)
+                                   event_share=event_share, season_tracking=season_tracking, hand_groups=hand_groups)
+    if families:
+        summary = summary.rename(columns={"Pitch type": "Pitch family"})
     if compare == "Statistics":
         lines = {rolling_display_label(name): values for name, values in lines.items()}
-    missing = [label for label, values in lines.items() if not values.notna().any()]
+    points = {label: rolling_points(values, unit, compare, window) for label, values in lines.items()}
+    short = [label for label, (_, values) in points.items() if values.empty]
+    missing = [label for label, (_, values) in points.items() if not values.empty and not values.notna().any()]
+    if short:
+        st.info("No complete window for " + ", ".join(short) + ". Choose a smaller window or a longer period.")
     if missing:
         st.info("No recorded opportunities for " + ", ".join(missing))
-    if len(missing) < len(lines):
+    if len(short) + len(missing) < len(points):
         labels = [rolling_display_label(m, event_share and m in spec.count_cols) for m in chosen]
-        fig = _rolling_chart(lines, unit, compare, labels)
+        fig = _rolling_chart(points, unit, compare, labels)
         st.plotly_chart(fig, key=key + "_plot", width="stretch", config={"displayModeBar": False})
-    scope = f"{tag} · game logs" if tag != "All pitches" else "game logs"
-    st.caption(f"{LEVEL_LABELS[level]} {scope} · {selected.game_date.min():%b %d, %Y} – "
-               f"{selected.game_date.max():%b %d, %Y}")
     counts = {rolling_display_label(c) for c in spec.count_cols}
     summary = summary.rename(columns=rolling_display_label)
-    st.dataframe(summary, column_config=_stat_columns(summary, counts), hide_index=True, width="stretch",
+    st.dataframe(_card_table(summary, counts), column_config=_stat_columns(summary, counts), hide_index=True, width="stretch",
                  height=min(390, 39 + 35 * len(summary)))
 
 
-def _rolling_chart(lines, unit, compare, metrics):
+def _rolling_chart(points, unit, compare, metrics):
     fig = go.Figure()
-    for label, values in lines.items():
+    for label, (x, values) in points.items():
         if not values.notna().any():
             continue
-        x = values.index
-        if unit == "Games":
-            x = list(range(1, len(values) + 1))
-        elif compare == "Seasons":
-            x = (values.index - values.index[0]).days + 1
         metric = label if compare == "Statistics" else metrics[0]
         suffix = "%" if "%" in metric else ""
-        color = pitch_color(label) if compare == "Pitch types" else None
+        color = FAMILY_COLORS.get(label, pitch_color(label)) if compare == "Pitch types" else HAND_COLORS.get(label)
         # Keep dark pitches visible against the dark theme even on long series.
         outlined = color in (pitch_color("HC"), pitch_color("SP"), pitch_color("Other"))
         markers = dict(color=color, line=dict(color="#e1eaf3", width=1), maxdisplayed=30) if outlined else dict(color=color)
@@ -577,7 +567,7 @@ def _event_period(rows, pid, role, key, event_types):
         st.info("No pitch data has been prepared for this level.")
         return None
     if years != available:
-        st.caption("Pitch data unavailable for " + ", ".join(str(y) for y in years if y not in available))
+        st.info("Pitch data unavailable for " + ", ".join(str(y) for y in years if y not in available))
     key = f"{key}_{level}"
     selected, period_col = _season_checklist(available, key)
     if not selected:
@@ -593,10 +583,6 @@ def _event_period(rows, pid, role, key, event_types):
     if "EV > EV90" in event_types:
         cutoffs = season_ev90(events)
         events = events.assign(ev90=events.season.map(cutoffs))
-        st.caption("Full-season EV90 (mph) · " + " · ".join(
-            f"{year} {cutoffs[year]:.1f}" if year in cutoffs else f"{year} —"
-            for year in sorted(selected)
-        ))
     return _period_subset(events, key, selected, period_col)
 
 
@@ -640,7 +626,7 @@ def _event_summary(sample, field, metric, rate_label, denominator, color_by):
     config = _stat_columns(table)
     if color_by != "Statistic":
         config[color_by] = st.column_config.TextColumn(plot_display_label(color_by), pinned=True)
-    st.dataframe(table, column_config=config, hide_index=True, width="stretch",
+    st.dataframe(_card_table(table), column_config=config, hide_index=True, width="stretch",
                  height=min(390, 39 + 35 * len(rows)), placeholder="—")
 
 
@@ -691,12 +677,10 @@ def _filter_checklist(column, key, tags=None):
     return "All" if len(chosen) == len(options) else chosen
 
 
-def _event_checklist(field, key, average=False, event_share=False):
+def _event_checklist(field, key):
     default = "All BBE" if field else "All Pitches"
     selected = []
     with st.popover("Batted ball filters" if field else "Pitch event filters", width="stretch"):
-        st.caption("Events must match every checked condition." if field or event_share else
-                   "Checked conditions define the denominator. Each pitch must meet all of them.")
         reset = st.button(f"Reset to {default}", key=key + "_reset_events", width="stretch")
         groups = [("Batted balls", BALL_TYPES[1:] if field else BALL_TYPES)]
         if not field:
@@ -711,10 +695,6 @@ def _event_checklist(field, key, average=False, event_share=False):
                     st.session_state[widget] = False
                 if boxes[i % 2].checkbox(plot_display_label(option), key=widget):
                     selected.append(option)
-        st.caption("Hard Hit means exit velocity ≥ 95 mph. Pulled fly balls have launch angle ≥ 20° "
-                   "and adjusted spray angle below −15°. EV > EV90 uses each full season at this level.")
-    selection = " + ".join(map(plot_display_label, selected)) if selected else default
-    st.caption(f"{'Filters' if average or event_share else 'Denominator'} · {selection}")
     return selected
 
 
@@ -739,12 +719,7 @@ def _event_panel(rows, pid, role, field, key):
                  "10% of the player’s 60 barrels or 30% of the 20 batted balls in that area.",
         )
         event_share = measure == EVENT_SHARE_LABEL
-        st.caption("Of all the selected events that match your filters, what percentage happened here?"
-                   if event_share else
-                   "Of the plays here that match your filters, what percentage produced the selected event?")
-    elif metric in ("All pitches", "Event density"):
-        st.caption(f"{PLAY_SHARE_LABEL} · Where did the plays that match your filters happen?")
-    else:
+    elif metric not in ("All pitches", "Event density"):
         share_label = EVENT_SHARE_LABEL if metric in CONTACT_RATES else PLAY_SHARE_LABEL
         help_text = ("What percentage of all plays meeting this condition happened in this area?"
                      if metric in CONTACT_RATES else
@@ -759,14 +734,8 @@ def _event_panel(rows, pid, role, field, key):
     if style == "Points":
         color_by = st.selectbox("Color points by", POINT_COLORS, key=key + "_color_by",
                                 format_func=plot_display_label)
-    average = not field and metric in ZONE_AVERAGES
-    event_types = _event_checklist(field, key, average, event_share)
+    event_types = _event_checklist(field, key)
     tracking = metric in ZONE_TRACKING or metric == "Fast swings (75+ mph)"
-    if tracking or "Fast swings (75+ mph)" in event_types:
-        st.caption("Bat tracking uses competitive swings selected for each hitter and season before filtering.")
-    if average:
-        st.caption("Averages use the final pitch of each eligible plate appearance. "
-                   "Select All BBE to limit the sample to balls in play.")
     events = _event_period(rows, pid, role, key, [*event_types, metric])
     if events is None:
         return
@@ -784,21 +753,18 @@ def _event_panel(rows, pid, role, field, key):
     if not pitches or not counts:
         st.info("Select at least one pitch type and one count.")
         return
-    choices = ["All pitch types" if pitches == "All" else ", ".join(pitches),
-               "All counts" if counts == "All" else ", ".join(counts)]
-    st.caption(" · ".join(choices))
     filtered = filter_events(events, role == "Hitter", hand, pitches, counts, location)
     if (metric in ("Barrels", "Barrel (%)") or "Barrels" in event_types) and not events.barrel_tracking.any():
         st.info("No Savant barrel classifications are available for this selection.")
         return
-    sample, opportunities = plot_sample(filtered, field, metric, event_types)
+    sample, _ = plot_sample(filtered, field, metric, event_types)
     if sample.empty:
         st.info("No matching events with a recorded location and value. Try another statistic or filter.")
         return
     if field:
-        sample, labels, view = field_orientation(sample)
+        sample, labels, _ = field_orientation(sample)
     else:
-        labels, view = [], "Catcher’s view · Median strike zone"
+        labels = []
     rate_label = None
     denominator = "BBE" if field else "Pitches"
     if frequency:
@@ -812,47 +778,34 @@ def _event_panel(rows, pid, role, field, key):
         elif "All swings" in event_types:
             denominator = "Swings"
         rate_label = event_rate_label(metric, denominator, location)
-        st.caption(f"{view} · {rate_label} · {matches:,} of {len(sample):,} "
-                   f"{plot_display_label(denominator)} ({sample.value.mean():.1f}%)")
         if not matches and (event_share or style == "Points"):
             st.info("No matching events in this selection.")
             _event_summary(sample, field, metric, rate_label, denominator, color_by)
             return
-    elif tracking:
-        st.caption(f"{view} · {plot_display_label(metric)} {sample.value.mean():.1f} · "
-                   f"{len(sample):,} of {opportunities:,} competitive swings plotted")
-    elif average:
-        st.caption(f"{view} · {plot_display_label(metric)} {sample.value.mean():.3f} · "
-                   f"{len(sample):,} of {opportunities:,} eligible results plotted")
-    else:
-        st.caption(f"{view} · {len(sample):,} of {opportunities:,} {'batted balls' if field else 'pitches'} plotted")
     fig = spatial_chart(sample, field, labels, metric, style == "Heatmap", color_by, event_share=event_share)
     slot = st.empty()
-    xlim, ylim = chart_bounds(field)
-    plotted = sample.loc[sample.value.eq(100)] if frequency and (event_share or style == "Points") else sample
-    outside = (~(plotted.plot_x.between(*xlim) & plotted.plot_y.between(*ylim))).sum()
-    note = "Plotted batted balls" if field else "Plotted events · Counts before the pitch"
-    if style == "Heatmap":
-        note = "Fainter shading indicates fewer nearby " + ("batted balls" if field else "pitches")
-    if frequency:
-        if event_share:
-            area = "near each location" if field else "in each 6 × 6 inch area"
-            note = f"Estimated percentage of all {matches:,} matching events that happened {area}"
-        else:
-            note = "Estimated percentage of nearby plays that produced the event · Filters apply"
-        if style == "Points":
-            note += " · Only matches shown"
-    elif event_share or metric in ("Event density", "All pitches"):
-        note = f"Smoothed share of {len(sample):,} eligible plays"
-        note += " near each location" if field else " in each 6 × 6 inch area"
-    if outside:
-        note += f" · Zoom out for {outside} outside the frame"
-    st.caption(note)
     _event_summary(sample, field, metric, rate_label, denominator, color_by)
     return slot, fig, key
 
 
 def player_card():
+    # Reserve the extra width before Streamlit measures the grid, then scale its canvas and controls.
+    header_light = 1.34 if st.context.theme.type == "dark" else 0.78
+    st.html(f"""<style>
+        .st-key-player_card_view [data-testid="stElementContainer"]:has(.stDataFrame) {{
+            max-width: calc(100% / 1.08);
+        }}
+        .st-key-player_card_view .stDataFrame {{ zoom: 1.08; }}
+        .st-key-player_card_view .stDataFrame canvas {{ max-width: 100%; }}
+        .st-key-player_card_view .stDataFrame canvas[data-testid="data-grid-canvas"] + canvas {{
+            filter: brightness({header_light}) contrast(1.12);
+        }}
+    </style>""")
+    with st.container(key="player_card_view"):
+        _render_card()
+
+
+def _render_card():
     if "card_player" not in st.session_state:
         st.info("Search for a hitter or pitcher in the sidebar to open a player card.")
         return

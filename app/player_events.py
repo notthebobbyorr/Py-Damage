@@ -19,9 +19,10 @@ COUNT_GROUPS = {
     "Two strikes": [c for c in COUNTS if c.endswith("-2")],
 }
 PITCH_FAMILIES = {
-    "Fastballs": ["FA", "SI", "HC", "SP"],
-    "Breaking balls": ["SL", "SW", "CU"],
-    "Offspeed": ["CH", "FS"],
+    "Fastball": ["FA", "HC"],
+    "Sinker": ["SI", "SP"],
+    "Breaking": ["SL", "SW", "CU"],
+    "Offspeed": ["CH", "FS", "SC"],
 }
 CONTACT = {
     "Exit velocity (mph)": "exit_velo", "Launch angle (°)": "launch_angle",
@@ -78,6 +79,8 @@ def player_events(role, pid, level, years):
     for year in years:
         path = season_file(EVENT_DIR / f"{role.lower()}_{year}.parquet")
         frame = _read_season(path, path.stat().st_mtime_ns, int(pid), int(level))
+        if "is_screwball" in frame and frame.is_screwball.any():
+            frame = frame.assign(pitch_tag=frame.pitch_tag.mask(frame.is_screwball, "SC"))
         tracked = "launch_speed_angle" in frame and frame.launch_speed_angle.notna().any()
         seasons.append(frame.assign(season=year, barrel_tracking=tracked))
     events = pd.concat(seasons, ignore_index=True)

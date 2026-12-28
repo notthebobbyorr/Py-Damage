@@ -276,13 +276,15 @@ def rolling_stats(games, spec, metric, window, unit):
         counts["_num"] = games[value] * counts["_den"]
     else:
         counts[metric] = games[metric]
+    # Split windows follow the player's schedule. G counts matching games.
+    counts["G"] = games.pitches.gt(0).astype(int) if "hand" in games else 1
     # Some logs split one game between numeric and abbreviated team codes.
     # Sum the opportunities before counting games, preserving doubleheaders.
     if games.game_pk.duplicated().any():
         counts = counts.groupby([counts.index, games.game_pk.to_numpy()], sort=False, observed=True).sum(
             min_count=1
         ).droplevel(1)
-    counts["G"] = 1
+        counts["G"] = counts["G"].clip(upper=1)
     if unit == "Days":
         counts = counts.groupby(level=0, observed=True).sum(min_count=1)
         window = f"{window}D"
@@ -295,14 +297,13 @@ def rolling_stats(games, spec, metric, window, unit):
     return rolling, total
 
 
-def pitch_type_games(games, pitch_games, tag, spec):
-    """Keep games without this pitch and count the full workload once per game."""
+def _align_games(games, part, spec, *, by_pitch=False):
+    """Keep zero-opportunity games so every line uses the same calendar."""
     calendar = games[["game_pk", "game_date"]].drop_duplicates("game_pk").copy()
-    if "pitches" in games:
+    if by_pitch and "pitches" in games:
         workload = games.groupby("game_pk", observed=True).pitches.sum(min_count=1)
         calendar["all_pitches"] = calendar.game_pk.map(workload)
-    part = pitch_games.loc[pitch_games.pitch_tag.eq(tag)].drop(columns="game_date")
-    aligned = calendar.merge(part, on="game_pk", how="left")
+    aligned = calendar.merge(part.drop(columns="game_date"), on="game_pk", how="left")
     if "season" in games:
         aligned["season"] = aligned.game_pk.map(games.drop_duplicates("game_pk").set_index("game_pk").season)
     if "all_pitches" in aligned:
@@ -312,10 +313,25 @@ def pitch_type_games(games, pitch_games, tag, spec):
     return aligned
 
 
+def pitch_type_games(games, pitch_games, tag, spec):
+    """Count the full workload once per game for pitch usage."""
+    return _align_games(games, pitch_games.loc[pitch_games.pitch_tag.eq(tag)], spec, by_pitch=True)
+
+
+def hand_games(games, totals, pitches, label, spec, tag="All pitches"):
+    side = label[0]
+    overall = _align_games(games, totals.loc[totals.hand.eq(side)], spec)
+    if tag == "All pitches":
+        return overall
+    return pitch_type_games(overall, pitches.loc[pitches.hand.eq(side)], tag, spec)
+
+
 def rolling_lines(games, spec, metrics, window, unit, compare, pitch_games=None, tags=(), *,
-                  event_share=False, season_tracking=None):
+                  event_share=False, season_tracking=None, hand_groups=None):
     """Share the game calendar across pitches but restart each season comparison."""
-    if compare == "Seasons":
+    if hand_groups is not None:
+        groups = [(label, metrics[0], frame) for label, frame in hand_groups.items()]
+    elif compare == "Seasons":
         groups = [(str(year), metrics[0], part)
                   for year, part in games.groupby("season", observed=True, sort=False)]
     elif compare == "Pitch types":
@@ -326,7 +342,7 @@ def rolling_lines(games, spec, metrics, window, unit, compare, pitch_games=None,
     lines, totals = {}, {}
     for label, metric, part in groups:
         rolling, total = rolling_stats(part, spec, metric, window, unit)
-        if metric in TRACKING and season_tracking is not None and compare != "Pitch types":
+        if metric in TRACKING and season_tracking is not None and "hand" not in part and compare != "Pitch types":
             align_tracking(rolling, total, part, metric, season_tracking)
         share = event_share and metric in spec.count_cols
         values = rolling[metric]
@@ -343,5 +359,6 @@ def rolling_lines(games, spec, metrics, window, unit, compare, pitch_games=None,
     for col in ["G", *spec.context_cols]:
         summary[col] = summary[col].astype("Int64")
     if compare != "Statistics":
-        summary.insert(0, "Season" if compare == "Seasons" else "Pitch type", summary.index)
+        heading = compare if hand_groups is not None else "Season" if compare == "Seasons" else "Pitch type"
+        summary.insert(0, heading, summary.index)
     return lines, summary.rename(columns=ROLLING_LABELS)

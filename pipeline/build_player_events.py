@@ -48,6 +48,11 @@ def tracked_games(pitches):
     )
 
 
+def screwball_flag():
+    # XX also includes pitches whose family is unknown.
+    return ((pl.col("pitch_tag") == "XX") & (pl.col("pitch_group") == "OFF")).fill_null(False).alias("is_screwball")
+
+
 def build_season(year: int, output: Path = EVENT_DIR, source: Path | None = None, *, history=False):
     if source is None:
         source = RAW / f"pitch_data_{year}.parquet"
@@ -69,7 +74,7 @@ def build_season(year: int, output: Path = EVENT_DIR, source: Path | None = None
         .select(
             pl.col(*IDS.values()).cast(pl.Int32),
             pl.col("level_id").cast(pl.Int8), pl.col("game_date").cast(pl.Date),
-            "batter_hand", "pitcher_hand", "pitch_tag", "pitch_outcome",
+            "batter_hand", "pitcher_hand", "pitch_tag", "pitch_outcome", screwball_flag(),
             "events", "has_xba", "has_xlsg", pl.col("k").cast(pl.Int8),
             pl.col("launch_speed_angle").cast(pl.Int8, strict=False),
             pl.col(*FLAGS).cast(pl.Int8),

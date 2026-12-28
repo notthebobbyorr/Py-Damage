@@ -2,7 +2,8 @@
 import pandas as pd
 
 from app.card_store import season_file
-from app.player_events import EVENT_DIR, _read_season
+from app.hitter_pitch_splits import GROUPS
+from app.player_events import EVENT_DIR, PITCH_FAMILIES, _read_season
 from app.data_loader import load_csv
 from app.season_data import HITTER_TRACKING
 
@@ -14,6 +15,66 @@ def verified_levels(games):
         return games
     levels = games.game_pk.map(metadata.set_index("game_pk").verified_level)
     return games.assign(level_id=levels.fillna(games.level_id).astype(int))
+
+
+def hand_logs(games, hitter, pid, level):
+    """Load hand totals and pitch-type rows for the selected player and game IDs."""
+    role = "hitter" if hitter else "pitcher"
+    parts = []
+    for year in games.season.unique():
+        path = season_file(EVENT_DIR / f"hand_{role}_{year}.parquet")
+        parts.append(_read_season(path, path.stat().st_mtime_ns, int(pid), int(level)))
+    data = pd.concat(parts, ignore_index=True)
+    data = data.loc[data.game_pk.isin(games.game_pk)].copy()
+    data["contact"] = data.swings - data.whiffs
+    all_pitches = data.pitch_tag.eq("All pitches")
+    totals, pitches = data.loc[all_pitches].copy(), data.loc[~all_pitches].copy()
+    if not hitter:
+        from app.datasets import _grade_pitch_types, _merge_pitch_type_grades
+
+        # The two pitcher schemas share a file. Only game totals contain TBF.
+        pitches = pitches.drop(columns=["TBF", "FA_mph", "FA", "BR", "OFF"])
+        pitches = _grade_pitch_types(pitches)
+        totals = _merge_pitch_type_grades(totals, pitches, join_keys=("game_pk", "hand"))
+    return totals, pitches
+
+
+_FAMILY_CODES = {tag: code for code, family in GROUPS.items() for tag in PITCH_FAMILIES[family]}
+
+
+def _family_rows(prefix, pid, level, years):
+    parts = []
+    for year in years:
+        path = season_file(EVENT_DIR / f"family_{prefix}_{year}.parquet")
+        parts.append(_read_season(path, path.stat().st_mtime_ns, int(pid), int(level)))
+    return pd.concat(parts, ignore_index=True)
+
+
+def family_games(source, hitter, pid, level, years, hand):
+    """Keep additive pitch rows for rolling_stats to pool before calculating rates."""
+    result = source.assign(pitch_tag=source.pitch_tag.astype(object).map(_FAMILY_CODES)).dropna(subset=["pitch_tag"])
+    unknown = source.loc[source.pitch_tag.eq("XX"), "game_pk"]
+    if not unknown.empty:
+        # Only confirmed screwballs from the mixed XX tag belong to Offspeed.
+        extra = _family_rows("extra", pid, level, years)
+        extra = extra.loc[extra.role.eq("hitter" if hitter else "pitcher") & extra.game_pk.isin(unknown)]
+        if hand != "All":
+            extra = extra.loc[extra.hand.eq(hand)]
+        if not extra.empty:
+            extra = extra.assign(pitch_tag="OFF", contact=extra.swings - extra.whiffs)
+            result = pd.concat([result, extra[extra.columns.intersection(result.columns)]], ignore_index=True)
+    if hitter and not result.empty:
+        # A slider and a curveball in the same PA count as one Breaking opportunity.
+        keys = ["game_pk", "pitch_tag"]
+        column = "PA" if hand == "All" else "PA_" + hand
+        pa = _family_rows("pa", pid, level, years).rename(columns={"family": "pitch_tag"})
+        pa = pa[keys + [column]].rename(columns={column: "PA"})
+        result = result.drop(columns="PA").merge(pa, on=keys, how="left", validate="m:1")
+        if result.PA.isna().any():
+            raise FileNotFoundError("Missing family plate appearances for the selected games")
+        result.loc[result.duplicated(keys), "PA"] = 0
+    result["pitch_tag"] = result.pitch_tag.map(GROUPS)
+    return result
 
 
 def add_rolling_data(games, role, pid, level, years, by_pitch):

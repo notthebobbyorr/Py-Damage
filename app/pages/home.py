@@ -6,6 +6,14 @@ import streamlit as st
 
 FEATURE_TIMELINE: list[dict[str, str]] = [
     {
+        "date": "2026-12-28",
+        "title": "Rolling Plots",
+        "description": (
+            "Added pitcher handedness splits to player cards. You can now isolate a hitter’s performance "
+            "against LHP or RHP, or compare both on the same rolling plot."
+        ),
+    },
+    {
         "date": "2026-12-25",
         "title": "Player cards, season splits, radar charts and Savant bat tracking",
         "page": "Sidebar → Player search · Compare · Percentiles",

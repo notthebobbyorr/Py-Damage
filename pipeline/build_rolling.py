@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import polars as pl
 
 from app.config import LEVEL_LABELS
-from pipeline.build_gamelogs import build_hitter_gamelogs
+from pipeline.build_gamelogs import build_hitter_gamelogs, build_pitcher_gamelogs, build_pitch_type_gamelogs
 from pipeline.build_player_events import EVENT_DIR, IDS, RAW, tracked_games, with_tracking
 from pipeline.build_savant_seasons import measurements
 from pipeline.game_recovery import recovered_events
@@ -80,17 +80,111 @@ def rolling_pitches(year: int):
     return tracked_games(with_tracking(scan, year))
 
 
-def build_rolling(year: int, output: Path = EVENT_DIR):
+def _hand_execution(pitches, year):
+    """Use the scored batter side, never the mixed-hand game average."""
+    keys = ["pitcher_mlbid", "game_pk", "pitch_tag", "batter_hand"]
+    for directory in (RAW, RAW / "_hist_seasons"):
+        path = directory / "location_v13_scored.parquet"
+        if not path.exists():
+            continue
+        scored = (pl.scan_parquet(path).filter(pl.col("season") == year)
+                  .rename({"stands": "batter_hand"}).group_by(keys)
+                  .agg(pl.col("pred_v13").mean()).collect())
+        if not scored.is_empty():
+            scored = scored.cast({k: pitches.schema[k] for k in keys})
+            return pitches.join(scored, on=keys, how="left", validate="m:1")
+    return pitches
+
+
+def _hand_games(rows, role, year, aggs):
+    # A PA can span several pitch types. Count it directly for the hand total.
+    side = "pitcher_hand" if role == "hitter" else "batter_hand"
+    if rows[side].null_count():
+        # Some recovered pitches lack a stance. Use a known side only from
+        # the very same matchup and PA, never a switch hitter's other PAs.
+        matchup = ["game_pk", "pa_id", *IDS.values()]
+        known = (rows.drop_nulls(side).group_by(matchup)
+                 .agg(pl.col(side).first(), pl.col(side).n_unique().alias("sides"))
+                 .filter(pl.col("sides") == 1).drop("sides"))
+        rows = rows.update(known, on=matchup)
+        print(f"{year} {role}: {rows[side].null_count()} pitches with unknown side kept in All only")
+        rows = rows.drop_nulls(side)
+    if role == "hitter":
+        overall = build_hitter_gamelogs(rows, by_hand=True, extra_aggs=aggs)
+        pitches = build_hitter_gamelogs(rows, by_pitch=True, by_hand=True, extra_aggs=aggs)
+    else:
+        rows = rows.drop("pitching_code", "pitcher_hand")
+        overall = build_pitcher_gamelogs(rows, by_hand=True, extra_aggs=aggs)
+        pitches = build_pitch_type_gamelogs(rows, by_hand=True, extra_aggs=aggs)
+        pitches = _hand_execution(pitches, year)
+    for part in (overall, pitches):
+        if part["observed"].sum() != len(rows) or not part[side].is_in(["L", "R"]).fill_null(False).all():
+            raise ValueError(f"Incomplete {role} handedness data in {year}")
+    overall = overall.with_columns(pl.lit("All pitches").alias("pitch_tag"))
+    return (pl.concat([overall, pitches], how="diagonal_relaxed")
+            .drop("opp_team").rename({IDS[role]: "player_id", side: "hand"})
+            .with_columns(pl.col("pitch_tag", "hand").cast(pl.String))
+            .sort(["player_id", "level_id", "game_pk", "hand", "pitch_tag"]))
+
+
+def family_appearances(rows):
+    """Count a multi-type PA once in each family the hitter saw."""
+    family = (pl.when((pl.col("pitch_group") == "FA") & pl.col("pitch_tag").is_in(["SI", "SP"]))
+              .then(pl.lit("SI")).otherwise(pl.col("pitch_group")).alias("family"))
+    keys = ["player_id", "level_id", "game_pk", "family"]
+    return (rows.select(pl.col("batter_mlbid").alias("player_id"), "level_id", "game_pk",
+                        "pa_id", "pitcher_hand", family)
+            .filter(pl.col("player_id").is_not_null() & pl.col("family").is_in(["FA", "SI", "BR", "OFF"]))
+            .group_by(keys).agg(
+                pl.col("pa_id").n_unique().cast(pl.UInt16).alias("PA"),
+                *[pl.col("pa_id").filter(pl.col("pitcher_hand") == side).n_unique()
+                  .cast(pl.UInt16).alias("PA_" + side) for side in ("L", "R")])
+            .with_columns(pl.col("family").cast(pl.String)).sort(keys))
+
+
+def _family_extras(rows, aggs):
+    # XX mixes screwballs and unclassified pitches, sometimes in the same game.
+    # Keep only the source-confirmed offspeed subset for the family view.
+    extra = rows.filter((pl.col("pitch_tag") == "XX") & (pl.col("pitch_group") == "OFF"))
+    hitters = build_hitter_gamelogs(extra.drop("hitting_code"), by_hand=True, extra_aggs=aggs)
+    pitchers = build_pitch_type_gamelogs(extra.drop("pitching_code", "pitcher_hand"),
+                                         by_hand=True, extra_aggs=aggs)
+    parts = []
+    for table, role, side in [(hitters, "hitter", "pitcher_hand"), (pitchers, "pitcher", "batter_hand")]:
+        parts.append(table.drop("opp_team", "pitch_tag", strict=False)
+                     .rename({IDS[role]: "player_id", side: "hand"})
+                     .with_columns(pl.lit(role).alias("role"), pl.col("hand").cast(pl.String)))
+    return pl.concat(parts, how="diagonal_relaxed").sort("player_id", "level_id", "game_pk")
+
+
+def build_rolling(year: int, output: Path = EVENT_DIR, *, hands_only=False, families_only=False):
     aggs = rolling_measures()
     columns = {*IDS.values(), "game_pk", "level_id", "pitch_tag", "game_date", "season",
-               "pa_id", "pitching_code", "pitcher_hand", "pitch_group", "damage_pred", "is_in_play"}
+               "pa_id", "pitching_code", "pitcher_hand", "pitch_group", "damage_pred", "is_in_play",
+               "batter_hand", "hitting_code", "stuff_raw", "vbreak", "hbreak", "rpm"}
     for expr in aggs:
         columns.update(expr.meta.root_names())
     data = competitive_tracking(rolling_pitches(year)).select(sorted(columns)).collect()
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output) as folder:
+        if not hands_only:
+            for prefix, frame in (("family_pa", family_appearances(data)), ("family_extra", _family_extras(data, aggs))):
+                file = Path(folder) / f"{prefix}_{year}.parquet"
+                frame.write_parquet(file, compression="zstd", row_group_size=8192, statistics=True)
+                print(f"{file.name} {len(frame):,} rows", flush=True)
         for role, player in IDS.items():
+            if families_only:
+                break
             rows = data.drop_nulls(player)
+            if role == "hitter":
+                rows = rows.drop("hitting_code")
+            hand = _hand_games(rows, role, year, aggs)
+            file = Path(folder) / f"hand_{role}_{year}.parquet"
+            hand.write_parquet(file, compression="zstd", row_group_size=8192, statistics=True)
+            print(f"{file.name} {len(hand):,} rows", flush=True)
+            del hand
+            if hands_only:
+                continue
             if role == "hitter":
                 table = (build_hitter_gamelogs(rows, by_pitch=True, extra_aggs=aggs)
                          .drop("opp_team").rename({player: "player_id"}))
@@ -110,5 +204,9 @@ def build_rolling(year: int, output: Path = EVENT_DIR):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("years", nargs="+", type=int)
-    for year in parser.parse_args().years:
-        build_rolling(year)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--hands-only", action="store_true")
+    mode.add_argument("--families-only", action="store_true")
+    args = parser.parse_args()
+    for year in args.years:
+        build_rolling(year, hands_only=args.hands_only, families_only=args.families_only)

@@ -42,6 +42,9 @@ class PlayerCardRankTests(unittest.TestCase):
 
     def test_missing_previous_rank_never_borrows_an_older_or_minor_league_rank(self):
         html = rank_panel_html(self.stats, self.ranks, (2026, 1), True)
+        # The year headers identify both dot styles without a separate caption.
+        self.assertIn("<th>○ 2025</th>", html)
+        self.assertIn('<th class="selected">● 2026</th>', html)
         avg, strikeouts = html.split("<tbody>")[1].split("</tr>")[:2]
         self.assertIn('class="prior">—', avg)
         self.assertNotIn('dot open', avg)

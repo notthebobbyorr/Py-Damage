@@ -1,12 +1,17 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+import polars as pl
 
+from pipeline.build_player_events import screwball_flag
 from app.player_event_charts import match_heatmap_scales, point_splits, shade_heatmap, spatial_chart, stat_decimals
 from app.player_events import (
-    BALL_TYPES, COUNTS, ZONE_EVENTS, field_orientation, filter_events, metric_values, plot_sample,
-    season_ev90, smoothed_grid,
+    BALL_TYPES, COUNTS, PITCH_FAMILIES, ZONE_EVENTS, field_orientation, filter_events, metric_values, plot_sample,
+    player_events, season_ev90, smoothed_grid,
 )
 
 
@@ -86,7 +91,7 @@ class PlayerEventTests(unittest.TestCase):
             "plot_x": [0., 0.2, 0.4, 0.6], "plot_y": 2., "pi_zone_bottom": 1.5, "pi_zone_top": 3.5,
         })
         cases = {
-            "Pitch family": {"Fastballs", "Breaking balls", "Offspeed", "Other"},
+            "Pitch family": {"Fastball", "Breaking", "Offspeed", "Other"},
             "Pitch type": {"FA", "SL", "CH", "Other"},
             "Pitcher handedness": {"LHP", "RHP"},
             "Outcome": {"Called strike", "Whiff", "HR", "Out"},
@@ -103,6 +108,35 @@ class PlayerEventTests(unittest.TestCase):
             for trace in field.data:
                 self.assertEqual(trace.marker.color, colors[trace.name])
                 self.assertFalse(trace.marker.showscale)
+
+    def test_family_checklists_select_exactly_the_points_in_each_legend_group(self):
+        tags = ["SL", "SP", "FA", "SW", "FS", "SI", "CU", "HC", "CH", "XX", "SC"]
+        events = pd.DataFrame({"pitch_tag": pd.Categorical(tags)})
+        expected = {
+            "Fastball": ("#F44336", {"FA", "HC"}), "Sinker": ("#FF8C24", {"SI", "SP"}),
+            "Breaking": ("#A855F7", {"SL", "SW", "CU"}), "Offspeed": ("#2583FF", {"CH", "FS", "SC"}),
+            "Other": ("#c1c7cc", {"XX"}),
+        }
+        groups = list(point_splits(events, "Pitch family"))
+        self.assertEqual([label for label, _, _ in groups], list(expected))
+        for label, color, rows in groups:
+            self.assertEqual((color, set(rows.pitch_tag)), expected[label])
+            if label != "Other":
+                selected = filter_events(events, True, "All", PITCH_FAMILIES[label], "All")
+                self.assertEqual(selected.index.tolist(), rows.index.tolist())
+
+    def test_only_source_confirmed_screwballs_join_offspeed_in_mixed_seasons(self):
+        raw = pl.DataFrame({
+            "player_id": 42, "level_id": 1, "game_date": "2026-06-01",
+            "pitch_tag": ["XX", "XX", "FS"], "pitch_group": ["OFF", None, "OFF"],
+        })
+        with TemporaryDirectory() as folder, patch("app.player_events.EVENT_DIR", Path(folder)):
+            raw.with_columns(screwball_flag()).drop("pitch_group").write_parquet(Path(folder) / "hitter_2026.parquet")
+            raw.slice(1, 1).drop("pitch_group").write_parquet(Path(folder) / "hitter_2025.parquet")
+            events = player_events("Hitter", 42, 1, [2025, 2026])
+        self.assertEqual(events.pitch_tag.tolist(), ["XX", "SC", "XX", "FS"])
+        offspeed = filter_events(events, True, "All", PITCH_FAMILIES["Offspeed"], "All")
+        self.assertEqual(offspeed.pitch_tag.tolist(), ["SC", "FS"])
 
     def test_matchup_uses_the_opponent_and_pre_pitch_count(self):
         events = pd.DataFrame({

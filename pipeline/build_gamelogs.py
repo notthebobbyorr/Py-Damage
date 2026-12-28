@@ -95,13 +95,15 @@ def _common_aggs(df: pl.DataFrame, include_tbf: bool = False, include_pa: bool =
 # Builders
 # ---------------------------------------------------------------------------
 
-def build_hitter_gamelogs(df: pl.DataFrame, *, by_pitch=False, extra_aggs=()) -> pl.DataFrame:
+def build_hitter_gamelogs(df: pl.DataFrame, *, by_pitch=False, by_hand=False, extra_aggs=()) -> pl.DataFrame:
     keys = [c for c in [
         "batter_mlbid", "hitter_name", "hitting_code",
         "game_pk", "game_date", "season", "level_id", "game_type", "game_type_group",
     ] if c in df.columns]
     if by_pitch:
         keys.append("pitch_tag")
+    if by_hand:
+        keys.append("pitcher_hand")
     hitter_aggs = _common_aggs(df, include_pa=True)
     hitter_aggs += [
         pl.len().alias("pitches"),
@@ -126,11 +128,13 @@ def build_hitter_gamelogs(df: pl.DataFrame, *, by_pitch=False, extra_aggs=()) ->
     )
 
 
-def build_pitcher_gamelogs(df: pl.DataFrame) -> pl.DataFrame:
+def build_pitcher_gamelogs(df: pl.DataFrame, *, by_hand=False, extra_aggs=()) -> pl.DataFrame:
     keys = [c for c in [
         "pitcher_mlbid", "pitcher_name", "pitching_code", "pitcher_hand",
         "game_pk", "game_date", "season", "level_id", "game_type", "game_type_group",
     ] if c in df.columns]
+    if by_hand:
+        keys.append("batter_hand")
     pitcher_aggs = _common_aggs(df, include_tbf=True)
     pitcher_aggs += [
         (pl.col("is_inzone_pi") == True).sum().alias("zone_pitches"),
@@ -155,17 +159,19 @@ def build_pitcher_gamelogs(df: pl.DataFrame) -> pl.DataFrame:
         )
     return (
         df.group_by(keys)
-        .agg(pitcher_aggs)
+        .agg([*pitcher_aggs, *extra_aggs])
         .sort(["season", "game_date", "pitcher_mlbid"])
     )
 
 
-def build_pitch_type_gamelogs(df: pl.DataFrame) -> pl.DataFrame:
+def build_pitch_type_gamelogs(df: pl.DataFrame, *, by_hand=False, extra_aggs=()) -> pl.DataFrame:
     keys = [c for c in [
         "pitcher_mlbid", "pitcher_name", "pitching_code", "pitcher_hand",
         "game_pk", "game_date", "season", "level_id", "game_type", "game_type_group",
         "pitch_tag",
     ] if c in df.columns]
+    if by_hand:
+        keys.append("batter_hand")
     pt_aggs = [pl.len().alias("pitches"), *miss_distance_expressions(df)]
     pt_aggs += [
         pl.sum("bbe").alias("bbe"),
@@ -199,7 +205,7 @@ def build_pitch_type_gamelogs(df: pl.DataFrame) -> pl.DataFrame:
         pt_aggs.append(pl.col("stuff_raw").mean().alias("stuff_raw"))
     return (
         df.group_by(keys)
-        .agg(pt_aggs)
+        .agg([*pt_aggs, *extra_aggs])
         .sort(["season", "game_date", "pitcher_mlbid", "pitch_tag"])
     )
 
