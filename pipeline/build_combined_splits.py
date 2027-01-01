@@ -15,6 +15,7 @@ from pipeline.data_aggregate import (
 )
 from pipeline.build_hitter_pitch_splits import SOURCE_COLUMNS, OPTIONAL_TRACKING
 from pipeline.tracking_metrics import competitive_tracking
+from pipeline.grade_eligibility import ELIGIBILITY_COLUMNS
 from pipeline.pitch_split_games import verified_games, apply_game_classifications
 from app.hitter_pitch_splits import COLUMNS as HITTER_COLUMNS
 
@@ -151,7 +152,7 @@ def main():
             if args.seasons and season not in args.seasons:
                 continue
             season_scan = scan.filter(pl.col("season")==season)
-            calibration_cols = ["season", "level_id", "pitcher_mlbid", "pi_pitch_type", "pi_pitch_sub_type", "pi_pitch_group", "stuff_raw", "game_type"]
+            calibration_cols = ELIGIBILITY_COLUMNS + ["pi_pitch_type", "pi_pitch_sub_type", "pi_pitch_group", "stuff_raw"]
             calibration = compute_stuff_percentiles(_tag_pitch(_add_game_type_group(
                 season_scan.filter(pl.col("game_type") == "R").select(calibration_cols).collect())))
             for level in season_scan.select("level_id").unique().collect()["level_id"].to_list():

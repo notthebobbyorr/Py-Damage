@@ -19,6 +19,24 @@ def split_target(path: Path) -> Path:
         return path.parent / "_season_chunks" / "local" / path.name
 
 
+def combined_split_path(path: Path) -> Path:
+    """Prefer the original partition, then its existing local recovery copy."""
+    if not path.name.startswith("season_2026.") or path.parent.parent.name not in {"pitch", "pitcher"}:
+        return path
+    try:
+        with path.open("rb"):
+            return path
+    except FileNotFoundError:
+        return path
+    except PermissionError:
+        root = path.parents[4] / "raw/local_card_recovery_20261221"
+        relative = path.relative_to(path.parents[3])
+        for folder in (root / "competitive", root):
+            if (folder / relative).is_file():
+                return folder / relative
+        raise
+
+
 def split_chunk(path: Path) -> Path:
     if path.name not in _RECOVERED_CHUNKS:
         return path

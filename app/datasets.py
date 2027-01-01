@@ -540,24 +540,16 @@ def _apply_exec_grade(
 # Precompute grade anchors from season-long distributions
 # ---------------------------------------------------------------------------
 
-# Stuff anchors for pitch-type gamelogs (by season + pitch_tag)
+# Use the pipeline's position-player-filtered scale for every game in a season.
 _anchor_stuff_pt = pd.DataFrame()
-if not pitch_types_pct.empty and "stuff_raw" in pitch_types_pct.columns:
-    _ptpct_mlb = pitch_types_pct.copy()
-    if "level_id" in _ptpct_mlb.columns:
-        _ptpct_mlb = _ptpct_mlb[pd.to_numeric(_ptpct_mlb["level_id"], errors="coerce") == 1]
-    if "game_type_group" in _ptpct_mlb.columns:
-        _ptpct_mlb = _ptpct_mlb[_ptpct_mlb["game_type_group"] == "Regular Season"]
-    if "pitches" in _ptpct_mlb.columns:
-        _ptpct_mlb = _ptpct_mlb[pd.to_numeric(_ptpct_mlb["pitches"], errors="coerce") >= 50]
-    _ptpct_mlb = _ptpct_mlb.dropna(subset=["stuff_raw"])
-    if not _ptpct_mlb.empty and "pitch_tag" in _ptpct_mlb.columns:
-        _anchor_stuff_pt = (
-            _ptpct_mlb.groupby(["season", "pitch_tag"], observed=True)["stuff_raw"]
-            .agg(stuff_p01=lambda x: x.quantile(0.01), stuff_p99=lambda x: x.quantile(0.99))
-            .reset_index()
-        )
-    del _ptpct_mlb
+if not pitch_types_pct.empty and {"stuff_p01", "stuff_p99"}.issubset(pitch_types_pct.columns):
+    _anchor_stuff_pt = (
+        pitch_types_pct[["season", "pitch_tag", "stuff_p01", "stuff_p99"]]
+        .dropna().drop_duplicates()
+    )
+    pitch_types_pct = pitch_types_pct.drop(columns=["stuff_p01", "stuff_p99"])
+elif not pitch_types_pct.empty:
+    st.warning("Game log Pitch Grades require refreshed pitch type data.")
 
 # Exec anchors for pitch-type gamelogs — use the same calibration file that
 # location_v13_apply.py uses for season grades, so both use identical p1/p99 rubrics.

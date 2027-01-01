@@ -11,7 +11,7 @@ from app.season_data import (
     SEASON_TABLES, TEAM_TABLES, align_season_table, official_counts, season_data, snapshot_version,
 )
 from app.swing_rates import add_swing_rates
-from pipeline.split_paths import split_target
+from pipeline.split_paths import combined_split_path, split_target
 
 _NAME_COLS = {"hitter_name", "name", "pitcher_name", "runner_name"}
 
@@ -94,7 +94,7 @@ def load_csv(name: str) -> pd.DataFrame:
             path = parquet_path
     if not path.exists():
         return pd.DataFrame()
-    local = split_target(path)
+    local = combined_split_path(split_target(path))
     if local != path and local.exists():
         path = local
     return _load_csv_cached(str(path), path.stat().st_mtime, snapshot_version())

@@ -10,6 +10,7 @@ from app.hitter_pitch_splits import COLUMNS, HITTING_REVERSE_COLUMNS
 from app.viz import render_table
 from app.combined_split_config import DIMENSIONS, PITCH_COLUMNS, PERIOD_LABEL, TIME_DIMENSIONS
 from app.utils import _normalize_team_col
+from pipeline.split_paths import combined_split_path
 
 
 SPLIT_TABS = {
@@ -41,7 +42,8 @@ def split_rows(source, split_type, kind):
     if split_type != PERIOD_LABEL:
         return source.loc[source.split_type.eq(split_type)].copy()
     folder = DATA_DIR / "combined_splits" / kind / "split_period"
-    files = tuple((p, p.stat().st_mtime_ns) for p in sorted(folder.glob("season_*.level_*.parquet")))
+    paths = map(combined_split_path, sorted(folder.glob("season_*.level_*.parquet")))
+    files = tuple((p, p.stat().st_mtime_ns) for p in paths)
     return _period_table(kind, files).copy() if files else source.iloc[:0].copy()
 
 

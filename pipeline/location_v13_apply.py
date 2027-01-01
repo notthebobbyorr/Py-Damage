@@ -51,6 +51,8 @@ Optional columns
 Rubric anchoring
 ----------------
     Grades are calibrated on level_id=1 (MLB) + game_type="R" (regular season).
+    Within-data calibration also needs game_pk, pitcher_role, batter_mlbid
+    and batter_position to identify position players before pitch filters.
     All levels and game_types are scored on the same scale; they appear as
     separate rows in the output.
 
@@ -70,6 +72,11 @@ import numpy as np
 import pandas as pd
 import polars as pl
 from catboost import CatBoostRegressor, Pool
+
+if __package__:
+    from .grade_eligibility import ELIGIBILITY_COLUMNS, excluded_pitcher_seasons
+else:
+    from grade_eligibility import ELIGIBILITY_COLUMNS, excluded_pitcher_seasons
 
 # ---------------------------------------------------------------------------
 # Paths — resolved relative to this script file
@@ -164,6 +171,19 @@ def _normalize_name(name: str) -> str:
 # ---------------------------------------------------------------------------
 # Data loading
 # ---------------------------------------------------------------------------
+def _load_exclusions(path: Path, seasons=None) -> pl.DataFrame:
+    """Count appearances on the raw feed before removing unscorable pitches."""
+    raw = pl.scan_parquet(path) if path.suffix == ".parquet" else pl.scan_csv(path)
+    columns = raw.collect_schema().names()
+    if "level_id" not in columns:
+        raw = raw.with_columns(pl.lit(MLB_LEVEL_ID).alias("level_id"))
+    if "game_type" not in columns:
+        raw = raw.with_columns(pl.lit(RUBRIC_GAME_TYPE).alias("game_type"))
+    if seasons:
+        raw = raw.filter(pl.col("season").is_in(seasons))
+    return excluded_pitcher_seasons(raw.select(ELIGIBILITY_COLUMNS).collect())
+
+
 def load_data(data_path: Path, seasons=None) -> pd.DataFrame:
     """Load parquet or CSV, filter pitchouts, validate required columns."""
     path = Path(data_path)
@@ -514,7 +534,7 @@ def _hmean_p1_p99(sub: pd.DataFrame) -> pd.Series:
     })
 
 
-def _resolve_calibration(pt: pd.DataFrame, cal_path) -> pd.DataFrame:
+def _resolve_calibration(pt: pd.DataFrame, cal_path, excluded: pl.DataFrame | None = None) -> pd.DataFrame:
     """
     Merge p1/p99 calibration bounds into the pitcher-pitch_tag table.
 
@@ -557,9 +577,13 @@ def _resolve_calibration(pt: pd.DataFrame, cal_path) -> pd.DataFrame:
             mask &= pt["level_id"] == MLB_LEVEL_ID
         if "game_type" in pt.columns:
             mask &= pt["game_type"] == RUBRIC_GAME_TYPE
+        if excluded is not None and not excluded.is_empty():
+            mask &= ~pd.MultiIndex.from_frame(pt[["season", "pitcher_mlbid"]]).isin(excluded.rows())
         mlb_rows = pt[mask]
+        if mlb_rows.empty:
+            return pt.assign(p1=np.nan, p99=np.nan)
         ref = (
-            mlb_rows.groupby(["pitch_tag", "season"])
+            mlb_rows.groupby(["pitch_tag", "season"], observed=True)
             .apply(_hmean_p1_p99, include_groups=False)
             .reset_index()
         )
@@ -573,6 +597,7 @@ def build_grades(
     cal_path=None,
     min_n_pitcher: int = MIN_N_PITCHER,
     min_n_pitch_tag: int = MIN_N_PITCH_TAG,
+    excluded: pl.DataFrame | None = None,
 ):
     """
     Aggregate pred_v13 to pitcher-pitch_tag and pitcher-season levels,
@@ -604,7 +629,7 @@ def build_grades(
         .query(f"n_pitches >= {min_n_pitch_tag}")
     )
 
-    pt = _resolve_calibration(pt, cal_path)
+    pt = _resolve_calibration(pt, cal_path, excluded)
     pt["grade_v13"] = _grade_20_80(pt["pred_v13"], pt["p1"], pt["p99"]).round(1)
     pt = pt.drop(columns=["p1", "p99"])
 
@@ -694,7 +719,7 @@ def parse_args():
         "--cal-path", default=None,
         help=(
             "Pre-computed grade calibration CSV (columns: pitch_tag, season, p1, p99). "
-            "If omitted and outputs/location_v13_grade_calibration.csv exists it is "
+            "If omitted and models/location_v13_grade_calibration.csv exists it is "
             "used automatically. Pass 'none' to force within-data calibration."
         ),
     )
@@ -730,7 +755,7 @@ def main():
     cal_path = None
     if args.cal_path and args.cal_path.lower() != "none":
         cal_path = Path(args.cal_path)
-    elif DEFAULT_CAL.exists():
+    elif not args.cal_path and DEFAULT_CAL.exists():
         cal_path = DEFAULT_CAL
 
     print("=" * 70)
@@ -742,6 +767,9 @@ def main():
     print(f"  cal      : {cal_path or '(within-data)'}")
 
     # ── 1. Load ───────────────────────────────────────────────────────────
+    excluded = None
+    if cal_path is None or not cal_path.exists():
+        excluded = _load_exclusions(data_path, args.seasons)
     df = load_data(data_path, args.seasons)
 
     # ── 2. Location features ──────────────────────────────────────────────
@@ -774,7 +802,7 @@ def main():
 
     # ── 7. Grade ──────────────────────────────────────────────────────────
     print("\nBuilding 20-80 grades...")
-    ps, pt = build_grades(df, cal_path=cal_path, min_n_pitcher=args.min_pitches)
+    ps, pt = build_grades(df, cal_path=cal_path, min_n_pitcher=args.min_pitches, excluded=excluded)
     print(f"  {len(ps):,} pitcher-seasons  |  {len(pt):,} pitcher-pitch_tag rows")
 
     # ── 7b. Bayesian regression on pred_v13 ───────────────────────────────

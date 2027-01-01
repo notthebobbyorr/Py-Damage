@@ -6,6 +6,14 @@ import streamlit as st
 
 FEATURE_TIMELINE: list[dict[str, str]] = [
     {
+        "date": "2027-01-01",
+        "title": "Pitch Grade scales",
+        "description": (
+            "Fixed a bug that allowed position player pitching to affect Pitch Grade scales. "
+            "These were inflating the fastball grades of legitimate pitchers."
+        ),
+    },
+    {
         "date": "2026-12-28",
         "title": "Rolling Plots",
         "description": (

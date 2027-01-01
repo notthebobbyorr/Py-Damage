@@ -18,10 +18,12 @@ import numpy as np
 import pandas as pd
 import polars as pl
 if __package__ in {None, ""}:
+    from grade_eligibility import excluded_pitcher_seasons
     from season_calendar import all_star_dates
     from tracking_metrics import competitive_tracking, miss_distance_expressions
     from swing_rates import swing_count_expressions, add_swing_rates
 else:
+    from pipeline.grade_eligibility import excluded_pitcher_seasons
     from pipeline.season_calendar import all_star_dates
     from pipeline.tracking_metrics import competitive_tracking, miss_distance_expressions
     from pipeline.swing_rates import swing_count_expressions, add_swing_rates
@@ -1761,7 +1763,7 @@ def compute_stuff_percentiles(
     raw_col: str = "stuff_raw",
     min_pitches: int = 50,
 ) -> pl.DataFrame:
-    """Compute stuff grade percentile thresholds from MLB Regular Season only (level_id=1, game_type_group='Regular Season')."""
+    """Set the MLB regular-season scale without position-player outings."""
     if df.is_empty() or raw_col not in df.columns:
         return pl.DataFrame()
 
@@ -1778,6 +1780,7 @@ def compute_stuff_percentiles(
             ]
         )
         .filter(pl.col("pitch_count") >= min_pitches)
+        .join(excluded_pitcher_seasons(df), on=["season", "pitcher_mlbid"], how="anti")
     )
 
     stats = pitcher_avgs.group_by(["season", "pitch_tag"]).agg(
@@ -2660,6 +2663,8 @@ def _build_outputs(
     peer_groups = ["season", "level_id", "game_type_group"]
     pitcher_pct = elevated_contact_percentile(pitcher_pct, peer_groups, "IP", 40)
     pitch_types_pct = elevated_contact_percentile(pitch_types_pct, peer_groups + ["pitch_tag"], "pitches", 100)
+    # Game logs use the exact same reference population and quantiles as season grades.
+    pitch_types_pct = pitch_types_pct.join(stuff_percentiles, on=["season", "pitch_tag"], how="left")
 
     return {
         f"damage_pos_{min_season}_{max_season}.parquet": hitters,
